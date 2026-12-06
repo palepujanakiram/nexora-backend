@@ -102,4 +102,30 @@ export class BrokerAccountRepository {
   async delete(userId: string, id: string): Promise<boolean> {
     return (await this.db.query('DELETE FROM broker_accounts WHERE id = $1 AND user_id = $2 RETURNING id', [id, userId])).length > 0;
   }
+
+  /** Drops the session and keeps the credentials, so the owner can connect again. */
+  async clearToken(id: string): Promise<void> {
+    await this.db.query(
+      `UPDATE broker_accounts SET token_enc = NULL, token_expires_at = NULL, token_state = 'none', token_message = NULL WHERE id = $1`,
+      [id],
+    );
+  }
+
+  /** A single-use login nonce. [expiresAt] is when the link itself stops working. */
+  async insertLoginState(nonce: string, accountId: string, expiresAt: Date): Promise<void> {
+    await this.db.query('INSERT INTO oauth_states (nonce, account_id, expires_at) VALUES ($1, $2, $3)', [nonce, accountId, expiresAt]);
+  }
+
+  /** Deletes a still-valid nonce. False when it is missing, expired, or already used. */
+  async consumeLoginState(nonce: string, accountId: string, now: Date): Promise<boolean> {
+    const rows = await this.db.query(
+      'DELETE FROM oauth_states WHERE nonce = $1 AND account_id = $2 AND expires_at > $3 RETURNING nonce',
+      [nonce, accountId, now],
+    );
+    return rows.length > 0;
+  }
+
+  async purgeLoginStates(now: Date): Promise<void> {
+    await this.db.query('DELETE FROM oauth_states WHERE expires_at <= $1', [now]);
+  }
 }

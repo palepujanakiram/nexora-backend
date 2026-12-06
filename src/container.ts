@@ -23,6 +23,7 @@ import { createLogger } from './logging.ts';
 import { AnalyticsService } from './usecases/analytics.ts';
 import { BillingService } from './usecases/billing.ts';
 import { BrokerAccountService } from './usecases/broker-accounts.ts';
+import { MarketDataService } from './usecases/market-data.ts';
 import { EntitlementService } from './usecases/entitlements.ts';
 import { EventBus } from './usecases/events.ts';
 import { BrokerGateway, RateLimiter } from './usecases/gateway.ts';
@@ -81,7 +82,7 @@ export async function createServices(config: Config, runtime: Runtime = realRunt
   const billingRepo = new BillingRepository(db);
   const settings = new SettingsRepository(db);
   const analyticsRepo = new AnalyticsRepository(db);
-  const registry = BrokerRegistry.standard({ clock });
+  const registry = BrokerRegistry.standard({ clock, upstoxAnalyticsToken: config.UPSTOX_ANALYTICS_TOKEN });
 
   const signer = new TokenSigner({
     privateKeyPem: config.JWT_PRIVATE_KEY,
@@ -151,6 +152,7 @@ export async function createServices(config: Config, runtime: Runtime = realRunt
     clock,
     enforceMarketHours: config.RISK_ENFORCE_MARKET_HOURS,
     maxNotionalPaise: toPaise(config.RISK_MAX_NOTIONAL_RUPEES),
+    maxQuantity: config.RISK_MAX_QUANTITY,
     maxOrdersPerDay: config.RISK_MAX_ORDERS_PER_DAY,
   });
   const legs = new LegTracker({
@@ -178,6 +180,7 @@ export async function createServices(config: Config, runtime: Runtime = realRunt
     lockWaitMs: 15_000,
   });
   const reconciler = new Reconciler({ db, orders: ordersRepo, accounts: accountsRepo, gateway, legs, clock, log });
+  const upstoxRedirect = config.UPSTOX_REDIRECT_URI ?? `${config.PUBLIC_URL}/api/v1/brokers/upstox/callback`;
   const brokerAccounts = new BrokerAccountService({
     accounts: accountsRepo,
     gateway,
@@ -186,7 +189,13 @@ export async function createServices(config: Config, runtime: Runtime = realRunt
     clock,
     log,
     callbackBase: `${config.PUBLIC_URL}/broker-callback`,
+    upstoxApp:
+      config.UPSTOX_CLIENT_ID && config.UPSTOX_CLIENT_SECRET
+        ? { clientId: config.UPSTOX_CLIENT_ID, clientSecret: config.UPSTOX_CLIENT_SECRET, redirectUri: upstoxRedirect }
+        : null,
+    readOnlyMarketData: config.UPSTOX_ANALYTICS_TOKEN !== null,
   });
+  const marketData = new MarketDataService({ accounts: accountsRepo, gateway });
   const instruments = new InstrumentService({ instruments: instrumentsRepo, gateway, clock, log });
   const positions = new PositionService({ accounts: accountsRepo, gateway, positions: positionsRepo, instruments: instrumentsRepo, analytics: analyticsRepo, clock });
   const analytics = new AnalyticsService({ analytics: analyticsRepo, clock, log });
@@ -211,6 +220,7 @@ export async function createServices(config: Config, runtime: Runtime = realRunt
       { name: 'reconcile', everyMs: config.RECONCILE_INTERVAL_SECONDS * 1000, run: async () => reconciler.pollDue() },
       { name: 'analytics', everyMs: 60_000, run: async () => analytics.pipeline() },
       { name: 'idempotency_purge', everyMs: 3_600_000, run: async () => ordersRepo.purgeIdempotency(new Date(clock().getTime() - 86_400_000)) },
+      // 06:05 IST, after Upstox's 03:30 expiry: flag the session and push relink_needed, the morning reconnect reminder.
       { name: 'sessions_refresh', dailyAt: [6, 5], run: async () => brokerAccounts.refreshSessions() },
       { name: 'instruments_refresh', dailyAt: [8, 15], run: async () => instruments.refresh() },
       { name: 'eod_reconcile', dailyAt: [16, 0], run: async () => reconciler.endOfDay() },
@@ -226,6 +236,7 @@ export async function createServices(config: Config, runtime: Runtime = realRunt
     identity,
     gateway,
     brokerAccounts,
+    marketData,
     instruments,
     orders,
     positions,

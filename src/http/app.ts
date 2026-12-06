@@ -17,7 +17,7 @@ import { authRoutes, publicAuthRoutes } from './routes/auth.ts';
 import { billingRoutes, razorpayWebhookRoutes } from './routes/billing.ts';
 import { brokerAccountRoutes, brokerPublicRoutes } from './routes/brokers.ts';
 import { registerOpenApi } from './openapi.ts';
-import { marketRoutes } from './routes/market.ts';
+import { createEgressLookup, marketRoutes } from './routes/market.ts';
 import { orderRoutes } from './routes/orders.ts';
 import { streamRoutes } from './routes/stream.ts';
 
@@ -50,6 +50,15 @@ export async function buildApp(s: Services): Promise<FastifyInstance> {
     trustProxy: true,
     bodyLimit: 256 * 1024,
     genReqId: () => randomBytes(8).toString('hex'),
+    // The guide's apps call /api/v1/...; the same routes are also mounted at the root.
+    rewriteUrl(req) {
+      const url = req.url ?? '/';
+      if (url === '/api/v1' || url.startsWith('/api/v1/')) {
+        const rest = url.slice('/api/v1'.length);
+        return rest === '' ? '/' : rest;
+      }
+      return url;
+    },
   });
 
   app.decorateRequest('principal', null);
@@ -80,13 +89,24 @@ export async function buildApp(s: Services): Promise<FastifyInstance> {
   // Before the routes, so each one is checked against the OpenAPI catalogue and shows up in /docs.
   await registerOpenApi(app, config.PUBLIC_URL);
 
-  app.get('/health', async () => ({
-    status: 'ok',
-    service: 'nexora-backend',
-    version: s.version,
-    liveTrading: config.LIVE_TRADING,
-    billing: config.BILLING_ENABLED,
-  }));
+  const egressIp = createEgressLookup(s.fetch);
+  app.get('/health', async () => {
+    const body: Record<string, unknown> = {
+      status: 'ok',
+      service: 'nexora-backend',
+      version: s.version,
+      liveTrading: config.LIVE_TRADING,
+      billing: config.BILLING_ENABLED,
+    };
+    const registered = config.REGISTERED_EGRESS_IPS;
+    if (registered.length > 0) {
+      const ip = await egressIp();
+      const matches = ip === null ? null : registered.includes(ip);
+      body['egress'] = { ip, registered, matches };
+      if (matches === false) body['status'] = 'egress_mismatch';
+    }
+    return body;
+  });
 
   // Public: sign-in, JWKS, broker redirects and webhooks.
   await app.register(publicAuthRoutes(s));
@@ -113,7 +133,7 @@ export async function buildApp(s: Services): Promise<FastifyInstance> {
     await secured.register(authRoutes(s));
     await secured.register(brokerAccountRoutes(s));
     await secured.register(orderRoutes(s));
-    await secured.register(marketRoutes(s));
+    await secured.register(marketRoutes(s, egressIp));
     await secured.register(billingRoutes(s));
   });
 

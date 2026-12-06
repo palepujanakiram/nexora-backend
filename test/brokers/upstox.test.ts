@@ -331,6 +331,60 @@ describe('UpstoxAdapter positions, instruments and webhooks', () => {
     expect(await upstox.fetchInstrumentMaster(ctx(fakeFetch(() => json([])), { token: null }))).toEqual([]);
   });
 
+  it('logs out, and reads quotes and holdings', async () => {
+    const fetch = fakeFetch(() => ok({}));
+    await upstox.logout(ctx(fetch));
+    expect(`${defined(fetch.calls[0]).method} ${defined(fetch.calls[0]).url}`).toBe('DELETE https://api.upstox.com/v2/logout');
+    expect(defined(fetch.calls[0]).headers['Authorization']).toBe('Bearer AT');
+
+    const quotes = fakeFetch(() =>
+      ok({
+        'NSE_EQ:INE002A01018': {
+          instrument_token: 'NSE_EQ|INE002A01018', symbol: 'RELIANCE', last_price: 2900.5, volume: 12,
+          average_price: 2890, ohlc: { open: 2880, high: 2910, low: 2870, close: 2895 },
+        },
+        bare: { symbol: 'BARE', volume: 'nope' },
+      }),
+    );
+    expect(await upstox.getQuotes(ctx(quotes), ['NSE_EQ|INE002A01018', 'NSE_INDEX|Nifty 50'])).toEqual([
+      {
+        instrumentKey: 'NSE_EQ|INE002A01018', tradingSymbol: 'RELIANCE', lastPricePaise: 290050, averagePricePaise: 289000,
+        openPaise: 288000, highPaise: 291000, lowPaise: 287000, closePaise: 289500, volume: 12,
+      },
+      {
+        instrumentKey: 'bare', tradingSymbol: 'BARE', lastPricePaise: null, averagePricePaise: null,
+        openPaise: null, highPaise: null, lowPaise: null, closePaise: null, volume: null,
+      },
+    ]);
+    expect(defined(quotes.calls[0]).url).toBe(
+      'https://api.upstox.com/v3/market-quote/quotes?instrument_key=NSE_EQ%7CINE002A01018,NSE_INDEX%7CNifty%2050',
+    );
+    expect(await upstox.getQuotes(ctx(fakeFetch(() => ok({}))), ['NSE_EQ|X'])).toEqual([]);
+
+    const holdings = fakeFetch(() =>
+      ok([
+        { isin: 'INE002A01018', trading_symbol: 'RELIANCE', company_name: 'Reliance', quantity: 2, t1_quantity: 1, average_price: 2800, last_price: 2900.5, pnl: 201, close_price: 2895, exchange: 'NSE', instrument_token: 'NSE_EQ|INE002A01018' },
+        { isin: 'INE009A01021', tradingsymbol: 'INFY' },
+      ]),
+    );
+    const rows = await upstox.getHoldings(ctx(holdings));
+    expect(rows[0]).toEqual({
+      isin: 'INE002A01018', tradingSymbol: 'RELIANCE', companyName: 'Reliance', exchange: 'NSE', instrumentKey: 'NSE_EQ|INE002A01018',
+      quantity: 2, t1Quantity: 1, averagePricePaise: 280000, lastPricePaise: 290050, closePricePaise: 289500, pnlPaise: 20100,
+    });
+    expect(rows[1]).toMatchObject({ tradingSymbol: 'INFY', quantity: 0, t1Quantity: 0, averagePricePaise: null });
+    expect(defined(holdings.calls[0]).url).toBe('https://api.upstox.com/v2/portfolio/long-term-holdings');
+    expect(await upstox.getHoldings(ctx(fakeFetch(() => ok(null))))).toEqual([]);
+    expect((await brokerError(upstox.logout(ctx(fakeFetch(() => fail(401, 'UDAPI100050', 'Invalid token')))))).code).toBe('AUTH_EXPIRED');
+  });
+
+  it('keeps an analytics token on the adapter and nowhere else', () => {
+    expect(upstox.readOnlyAccessToken).toBeNull();
+    const trimmed = new UpstoxAdapter({ clock, analyticsToken: '  analytics-secret  ' });
+    expect(trimmed.readOnlyAccessToken).toBe('analytics-secret');
+    expect(new UpstoxAdapter({ clock, analyticsToken: '   ' }).readOnlyAccessToken).toBeNull();
+  });
+
   it('turns an order-update webhook into an unsigned hint', () => {
     expect(upstox.parseWebhook({ order_id: '2501', status: 'complete' })).toEqual({ brokerOrderId: '2501', verify: null });
     expect(upstox.parseWebhook({ order_id: 2501 })).toBeNull();

@@ -102,6 +102,9 @@ export const InstrumentQuery = z.object({
   limit: z.coerce.number().int().min(1).max(500).default(100),
 });
 export const ParseSignalBody = z.object({ text: z.string().max(2000) });
+export const QuotesQuery = z.object({
+  instrumentKeys: z.string().trim().min(1).max(20_000),
+});
 export const SignalsFeedQuery = z.object({
   symbols: z.string().max(100).default('NIFTY,SENSEX'),
   tfs: z.string().max(100).default('15m,30m,1H'),

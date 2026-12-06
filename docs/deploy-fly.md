@@ -105,9 +105,23 @@ fly tokens create deploy -a <your-app> | gh secret set FLY_API_TOKEN
 | Broker | Static IP | Redirect URL |
 |---|---|---|
 | Zerodha | developers.kite.trade → your app → IP whitelist | `https://<your-app>.fly.dev/broker-callback/zerodha` |
-| Upstox | account.upstox.com/developer/apps → Primary IP | `https://<your-app>.fly.dev/broker-callback/upstox` (also enter it as the account's `redirectUri`) |
+| Upstox | account.upstox.com/developer/apps → Primary IP (one backup is optional) | `https://<your-app>.fly.dev/api/v1/brokers/upstox/callback` |
 | Angel One | SmartAPI → My apps → static IP | none (TOTP login) |
 | Groww | Trade API → API keys → static IP | none (daily approval) |
+
+Put the Upstox app's client id and secret in Fly secrets, not in the app and not in git:
+
+```bash
+fly secrets set UPSTOX_CLIENT_ID="…" UPSTOX_CLIENT_SECRET="…"
+# optional, read-only, from the Upstox developer portal:
+fly secrets set UPSTOX_ANALYTICS_TOKEN="…"
+# the egress IP from step 4, and a backup if you registered one:
+fly secrets set REGISTERED_EGRESS_IPS="203.0.113.7"
+```
+
+`GET /health` then includes `egress.matches`. `GET /server/ip` returns the same comparison. Orders still need `LIVE_TRADING=true`. Tighten `RISK_MAX_NOTIONAL_RUPEES` and `RISK_MAX_QUANTITY` before the first live order.
+
+`/broker-callback/upstox` still finishes a login for an account whose saved redirect URI is that path.
 
 For Kite postbacks, set the postback URL to `https://<your-app>.fly.dev/webhooks/zerodha`.
 

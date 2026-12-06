@@ -6,6 +6,8 @@ import type { LegStatus, OrderType, Product } from '../../domain/order.ts';
 import {
   standardModifyProblem,
   type AccountContext,
+  type BrokerHolding,
+  type BrokerQuote,
   type BrokerAck,
   type BrokerAdapter,
   type BrokerInstrument,
@@ -76,10 +78,14 @@ export class UpstoxAdapter implements BrokerAdapter {
     { name: 'apiSecret', label: 'API secret', secret: true, required: true },
     { name: 'redirectUri', label: 'Redirect URI', secret: false, required: true },
   ];
+  /** Upstox's optional 1-year Analytics Token. Read-only: quotes, holdings and positions. Never an order. */
+  readonly readOnlyAccessToken: string | null;
   private readonly clock: () => Date;
 
-  constructor(deps: { clock: () => Date }) {
+  constructor(deps: { clock: () => Date; analyticsToken?: string | null }) {
     this.clock = deps.clock;
+    const token = deps.analyticsToken?.trim() ?? '';
+    this.readOnlyAccessToken = token || null;
   }
 
   async startLink({ credentials, state }: LinkInput): Promise<LinkChallenge> {
@@ -252,6 +258,34 @@ export class UpstoxAdapter implements BrokerAdapter {
   }
 
   /**
+   * Ends the Upstox session (`DELETE /v2/logout`). Sent as `auth`, not a write,
+   * so a dry-run that blocks orders still revokes the token.
+   */
+  async logout(ctx: AccountContext): Promise<void> {
+    const res = await this.send(ctx, { kind: 'auth', method: 'DELETE', url: `${UPSTOX_BASE}/v2/logout` });
+    this.data(res, 'auth');
+  }
+
+  /** Full quotes, up to 500 keys. `GET /v3/market-quote/quotes` on api.upstox.com. */
+  async getQuotes(ctx: AccountContext, instrumentKeys: readonly string[]): Promise<BrokerQuote[]> {
+    const query = instrumentKeys.map((key) => encodeURIComponent(key)).join(',');
+    const res = await this.send(ctx, {
+      kind: 'read',
+      method: 'GET',
+      url: `${UPSTOX_BASE}/v3/market-quote/quotes?instrument_key=${query}`,
+    });
+    const data = objectOf(this.data(res, 'read'));
+    return Object.entries(data).map(([key, row]) => toQuote(key, objectOf(row)));
+  }
+
+  /** Delivery holdings from previous sessions. `GET /v2/portfolio/long-term-holdings`. */
+  async getHoldings(ctx: AccountContext): Promise<BrokerHolding[]> {
+    const res = await this.send(ctx, { kind: 'read', method: 'GET', url: `${UPSTOX_BASE}/v2/portfolio/long-term-holdings` });
+    const data = this.data(res, 'read');
+    return (Array.isArray(data) ? data : []).map((row) => toHolding(objectOf(row)));
+  }
+
+  /**
    * Upstox order-update webhooks carry the order id.
    * TODO(verify): as far as we know they are not signed, so there is nothing to verify; the core only
    * uses the hint to re-read the order from Upstox.
@@ -302,6 +336,43 @@ function positionProduct(product: string, segment: string): Product {
   if (product === 'I') return 'INTRADAY';
   if (product === 'D' && segment.endsWith('_EQ')) return 'DELIVERY';
   return 'CARRYFORWARD';
+}
+
+function countOf(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.trunc(n) : null;
+}
+
+function toQuote(key: string, r: Record<string, unknown>): BrokerQuote {
+  const ohlc = objectOf(r['ohlc']);
+  return {
+    instrumentKey: textOf(r['instrument_token']) || key,
+    tradingSymbol: textOf(r['symbol']),
+    lastPricePaise: brokerRupeesToPaise(r['last_price']),
+    averagePricePaise: brokerRupeesToPaise(r['average_price']),
+    openPaise: brokerRupeesToPaise(ohlc['open']),
+    highPaise: brokerRupeesToPaise(ohlc['high']),
+    lowPaise: brokerRupeesToPaise(ohlc['low']),
+    closePaise: brokerRupeesToPaise(ohlc['close']),
+    volume: countOf(r['volume']),
+  };
+}
+
+function toHolding(r: Record<string, unknown>): BrokerHolding {
+  return {
+    isin: textOf(r['isin']),
+    tradingSymbol: textOf(r['trading_symbol'] ?? r['tradingsymbol']),
+    companyName: textOf(r['company_name']),
+    exchange: textOf(r['exchange']),
+    instrumentKey: textOf(r['instrument_token']),
+    quantity: Number(r['quantity']) || 0,
+    t1Quantity: Number(r['t1_quantity']) || 0,
+    averagePricePaise: brokerRupeesToPaise(r['average_price']),
+    lastPricePaise: brokerRupeesToPaise(r['last_price']),
+    closePricePaise: brokerRupeesToPaise(r['close_price']),
+    pnlPaise: brokerRupeesToPaise(r['pnl']),
+  };
 }
 
 function toOrder(r: Record<string, unknown>): BrokerOrder {

@@ -92,6 +92,7 @@ export class LegActions {
     if (shape) return shape;
     if (t.exitOnly && t.parent.kind === 'ENTRY' && want.quantity > leg.quantity) return LAPSED_ADD;
     try {
+      this.s.d.risk.checkQuantity(want.quantity);
       this.s.d.risk.checkNotional(want.quantity, want.pricePaise ?? want.triggerPaise ?? t.parent.referencePricePaise);
       return null;
     } catch (e) {

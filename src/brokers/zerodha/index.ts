@@ -6,8 +6,12 @@ import { nextIstTime } from '../../domain/ist.ts';
 import { brokerRupeesToPaise, rupees, positivePaise } from '../../domain/money.ts';
 import type { LegStatus, OrderType, Product } from '../../domain/order.ts';
 import {
+  noRemoteLogout,
+  remoteReadsUnavailable,
   standardModifyProblem,
   type AccountContext,
+  type BrokerHolding,
+  type BrokerQuote,
   type BrokerAck,
   type BrokerAdapter,
   type BrokerInstrument,
@@ -222,6 +226,18 @@ export class ZerodhaAdapter implements BrokerAdapter {
         return expected.length === checksum.length && timingSafeEqual(Buffer.from(expected), Buffer.from(checksum));
       },
     };
+  }
+
+  async getQuotes(): Promise<BrokerQuote[]> {
+    return remoteReadsUnavailable(this.label, 'quotes');
+  }
+
+  async getHoldings(): Promise<BrokerHolding[]> {
+    return remoteReadsUnavailable(this.label, 'holdings');
+  }
+
+  async logout(): Promise<void> {
+    return noRemoteLogout();
   }
 
   private headers(ctx: AccountContext): Record<string, string> {

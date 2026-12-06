@@ -1,4 +1,4 @@
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 
 import type { Services } from '../../container.ts';
 import { AppError } from '../../domain/errors.ts';
@@ -22,7 +22,7 @@ function failurePage(e: unknown): { status: number; html: string } {
 
 /** Linked broker accounts. */
 export const brokerAccountRoutes =
-  ({ brokerAccounts }: Services): FastifyPluginAsync =>
+  ({ brokerAccounts, risk }: Services): FastifyPluginAsync =>
   async (app) => {
     app.get('/brokers', async () => ({ brokers: brokerAccounts.brokers() }));
 
@@ -52,23 +52,53 @@ export const brokerAccountRoutes =
       await brokerAccounts.unlink(principalOf(request).user.id, request.params.id);
       return reply.status(204).send();
     });
+
+    /** Logs out at the broker and deletes the token. Credentials stay, so Connect works again. */
+    app.post<WithId>('/broker-accounts/:id/disconnect', async (request, reply) => {
+      await brokerAccounts.disconnect(principalOf(request).user.id, request.params.id);
+      return reply.status(204).send();
+    });
+
+    /** One-tap Upstox login. Returns the Upstox URL. The app never sees the client id or secret. */
+    app.get('/brokers/upstox/connect', async (request) => brokerAccounts.upstoxConnect(principalOf(request).user.id));
+
+    /** connected, expired, or not_connected. Adds whether the kill switch is holding orders. */
+    app.get('/brokers/upstox/status', async (request) => {
+      const connection = await brokerAccounts.upstoxStatus(principalOf(request).user.id);
+      const kill = await risk.killSwitch();
+      return { ...connection, killSwitch: kill.on, tradingEnabled: connection.canTrade && !kill.on };
+    });
+
+    app.post('/brokers/upstox/disconnect', async (request, reply) => {
+      await brokerAccounts.upstoxDisconnect(principalOf(request).user.id);
+      return reply.status(204).send();
+    });
   };
 
 /** Where brokers send the browser after login, and their order postbacks. Public; checked by state or signature. */
 export const brokerPublicRoutes =
   ({ brokerAccounts, reconciler }: Services): FastifyPluginAsync =>
   async (app) => {
-    app.get<{ Params: { broker: string }; Querystring: Record<string, string> }>('/broker-callback/:broker', async (request, reply) => {
+    const callback = async (broker: string, query: Record<string, string>, request: FastifyRequest, reply: FastifyReply) => {
       reply.type('text/html; charset=utf-8');
       try {
-        const account = await brokerAccounts.callback(request.params.broker, request.query);
+        const account = await brokerAccounts.callback(broker, query);
         return page('Account linked', `${escapeHtml(account.label)} is ready to trade. You can close this page and return to the app.`);
       } catch (e) {
         const failed = failurePage(e);
         if (failed.status >= 500) request.log.error({ err: e }, 'broker callback failed');
         return reply.status(failed.status).send(failed.html);
       }
-    });
+    };
+
+    app.get<{ Params: { broker: string }; Querystring: Record<string, string> }>('/broker-callback/:broker', async (request, reply) =>
+      callback(request.params.broker, request.query, request, reply),
+    );
+
+    /** The URL the Upstox app is told to register. `/api/v1` in front of it is stripped before routing. */
+    app.get<{ Querystring: Record<string, string> }>('/brokers/upstox/callback', async (request, reply) =>
+      callback('upstox', request.query, request, reply),
+    );
 
     app.post<{ Params: { broker: string } }>('/webhooks/:broker', async (request) => {
       return reconciler.webhook(request.params.broker, request.body, request.headers);

@@ -56,7 +56,7 @@ describe('link', () => {
       label: 'My Kite',
       mode: 'live',
       apiKeyMasked: 'ki••••ey',
-      token: { state: 'none', expiresAt: null, lastAuthAt: null, message: null },
+      token: { state: 'none', connection: 'not_connected', expiresAt: null, lastAuthAt: null, message: null },
       createdAt: NOW.toISOString(),
     });
     expect(JSON.stringify(account)).not.toContain('kite_secret');
@@ -150,7 +150,7 @@ describe('completing the login', () => {
     const w = await world();
     const { account, link } = await w.link('Kite');
     const view = await w.s.brokerAccounts.callback('zerodha', { state: stateOf((link as { url: string }).url), request_token: 'rt123', action: 'login' });
-    expect(view.token).toEqual({ state: 'valid', expiresAt: '2026-10-28T00:30:00.000Z', lastAuthAt: NOW.toISOString(), message: null });
+    expect(view.token).toEqual({ state: 'valid', connection: 'connected', expiresAt: '2026-10-28T00:30:00.000Z', lastAuthAt: NOW.toISOString(), message: null });
     expect(formOf(w.fetch.calls[0])).toMatchObject({ api_key: 'kite_api_key', request_token: 'rt123' });
     const stored = defined(await w.repo.find(account.id));
     expect(w.s.gateway.context(stored).token?.accessToken).toBe('AT-rt123');

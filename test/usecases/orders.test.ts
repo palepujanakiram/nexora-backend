@@ -193,6 +193,12 @@ describe('risk guards', () => {
     await expect(w.place([w.paper])).rejects.toMatchObject({ code: 'market_closed' });
   });
 
+  it('caps the quantity of one order', async () => {
+    const w = await world({ RISK_MAX_QUANTITY: '10' });
+    await expect(w.place([w.paper], { quantity: 75 })).rejects.toMatchObject({ status: 422, code: 'max_quantity' });
+    expect(w.kite.orders.size).toBe(0);
+  });
+
   it('caps the value of one order and the orders per day', async () => {
     const w = await world({ RISK_MAX_NOTIONAL_RUPEES: '50000', RISK_MAX_ORDERS_PER_DAY: '2' });
     await expect(w.place([w.paper], { quantity: 150 })).rejects.toMatchObject({ code: 'max_notional' });

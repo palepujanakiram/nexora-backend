@@ -122,6 +122,37 @@ describe('error handler', () => {
   });
 });
 
+describe('egress IP check', () => {
+  it('reports a match, a mismatch and an unknown lookup on /health without failing the process', async () => {
+    const fetch = fakeFetch((url) => (url === EGRESS_IP_URL ? json({ ip: '203.0.113.7' }) : text('no', 500)));
+    const matched = await testApp({ fetch, env: { REGISTERED_EGRESS_IPS: '203.0.113.7, 198.51.100.4' } });
+    const ok = await matched.app.inject({ method: 'GET', url: '/health' });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toMatchObject({ status: 'ok', egress: { ip: '203.0.113.7', registered: ['203.0.113.7', '198.51.100.4'], matches: true } });
+
+    const other = fakeFetch(() => json({ ip: '198.51.100.9' }));
+    const missed = await testApp({ fetch: other, env: { REGISTERED_EGRESS_IPS: '203.0.113.7' } });
+    const bad = await missed.app.inject({ method: 'GET', url: '/health' });
+    expect(bad.statusCode).toBe(200);
+    expect(bad.json()).toMatchObject({ status: 'egress_mismatch', egress: { ip: '198.51.100.9', matches: false } });
+    const seen = await missed.app.inject({ method: 'GET', url: '/server/ip', headers: (await signIn(missed)).headers });
+    expect(seen.json()).toMatchObject({ ip: '198.51.100.9', matches: false });
+
+    const down = await testApp({ fetch: fakeFetch(() => { throw new Error('offline'); }), env: { REGISTERED_EGRESS_IPS: '203.0.113.7' } });
+    const unknown = await down.app.inject({ method: 'GET', url: '/health' });
+    expect(unknown.statusCode).toBe(200);
+    expect(unknown.json()).toMatchObject({ status: 'ok', egress: { ip: null, matches: null } });
+  });
+
+  it('serves the same routes under /api/v1', async () => {
+    const { app } = await testApp();
+    const root = await app.inject({ method: 'GET', url: '/health' });
+    const prefixed = await app.inject({ method: 'GET', url: '/api/v1/health' });
+    expect(prefixed.statusCode).toBe(200);
+    expect(prefixed.json()).toEqual(root.json());
+  });
+});
+
 describe('GET /server/ip', () => {
   it('returns the egress IP from ipify', async () => {
     const fetch = fakeFetch((url) => (url === EGRESS_IP_URL ? json({ ip: '203.0.113.7' }) : text('no', 500)));
@@ -129,7 +160,7 @@ describe('GET /server/ip', () => {
     const me = await signIn(t);
     const res = await t.app.inject({ method: 'GET', url: '/server/ip', headers: me.headers });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ ip: '203.0.113.7', liveTrading: false });
+    expect(res.json()).toEqual({ ip: '203.0.113.7', registered: [], matches: null, liveTrading: false });
     expect(fetch.calls.map((c) => c.url)).toEqual([EGRESS_IP_URL]);
   });
 

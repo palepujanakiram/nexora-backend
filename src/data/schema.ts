@@ -392,4 +392,14 @@ export const MIGRATIONS: readonly string[] = [
   DROP INDEX otp_codes_phone;
   CREATE INDEX otp_codes_phone ON otp_codes(phone, purpose, seq DESC);
   `,
+  `
+  -- One row per broker-login link. Consumed on the callback, so a replay cannot
+  -- exchange the code twice. Rows die with the account.
+  CREATE TABLE oauth_states (
+    nonce text PRIMARY KEY,
+    account_id text NOT NULL REFERENCES broker_accounts(id) ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL
+  );
+  CREATE INDEX oauth_states_expires ON oauth_states(expires_at);
+  `,
 ];

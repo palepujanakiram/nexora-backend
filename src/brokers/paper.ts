@@ -5,8 +5,12 @@ import type { Paise } from '../domain/money.ts';
 import type { LegStatus, OrderType, Product, Side } from '../domain/order.ts';
 import type { Db } from '../data/db.ts';
 import {
+  noRemoteLogout,
+  remoteReadsUnavailable,
   standardModifyProblem,
   type AccountContext,
+  type BrokerHolding,
+  type BrokerQuote,
   type BrokerAck,
   type BrokerAdapter,
   type BrokerOrder,
@@ -152,6 +156,18 @@ export class PaperBroker implements BrokerAdapter {
         pnlPaise: null,
       };
     });
+  }
+
+  async getQuotes(): Promise<BrokerQuote[]> {
+    return remoteReadsUnavailable(this.label, 'quotes');
+  }
+
+  async getHoldings(): Promise<BrokerHolding[]> {
+    return remoteReadsUnavailable(this.label, 'holdings');
+  }
+
+  async logout(): Promise<void> {
+    return noRemoteLogout();
   }
 
   private fillPrice(side: Side, type: OrderType, limit: Paise | null, reference: Paise | null): Paise | null {

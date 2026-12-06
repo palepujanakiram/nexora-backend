@@ -1,4 +1,4 @@
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 
 import type { Services } from '../../container.ts';
 import { AppError } from '../../domain/errors.ts';
@@ -6,9 +6,29 @@ import { exchangeOf } from '../../domain/signal.ts';
 import { toPaise } from '../../domain/money.ts';
 import { instrumentId } from '../../domain/instrument.ts';
 import { principalOf } from '../app.ts';
-import { AnalyticsQuery, InstrumentQuery, LevelsQuery, ParseSignalBody, SignalsFeedQuery, parse } from '../schemas.ts';
+import { AnalyticsQuery, InstrumentQuery, LevelsQuery, ParseSignalBody, QuotesQuery, SignalsFeedQuery, parse } from '../schemas.ts';
 
 export const EGRESS_IP_URL = 'https://api.ipify.org?format=json';
+
+const EGRESS_CACHE_MS = 60_000;
+
+/** Looks up the egress IP, remembering a successful answer for a minute. Failures are not cached. */
+export function createEgressLookup(fetch: Services['fetch']): () => Promise<string | null> {
+  let cached: { at: number; ip: string } | null = null;
+  return async () => {
+    if (cached && Date.now() - cached.at < EGRESS_CACHE_MS) return cached.ip;
+    let ip: unknown;
+    try {
+      const res = await fetch(EGRESS_IP_URL, { signal: AbortSignal.timeout(5000) });
+      ip = ((await res.json()) as { ip?: unknown }).ip;
+    } catch {
+      ip = null;
+    }
+    if (typeof ip !== 'string' || !ip) return null;
+    cached = { at: Date.now(), ip };
+    return ip;
+  };
+}
 
 /** Nexora's own EMA Pivot signals API (vendor-hosted; never called from app or browser code). */
 export const EPS_API_URL = 'https://zxrzvywkyhyssajdkdpy.supabase.co/functions/v1/eps-api';
@@ -50,12 +70,20 @@ function vendorUrl(base: string, query: Record<string, string | number | undefin
 
 /** Instruments, positions, signals, analytics and server facts. */
 export const marketRoutes =
-  (s: Services): FastifyPluginAsync =>
+  (s: Services, egressIp: () => Promise<string | null>): FastifyPluginAsync =>
   async (app) => {
     app.get('/instruments', async (request) => ({ instruments: await s.instruments.search(parse(InstrumentQuery, request.query)) }));
 
-    /** Live positions per linked account, read from the brokers. Never gated. */
-    app.get('/positions', async (request) => ({ accounts: await s.positions.live(principalOf(request).user.id) }));
+    /** Live positions per linked account, read from the brokers. Never gated. The portfolio path is the same read. */
+    const positions = async (request: FastifyRequest) => ({ accounts: await s.positions.live(principalOf(request).user.id) });
+    app.get('/positions', positions);
+    app.get('/portfolio/positions', positions);
+
+    /** Upstox quotes. A daily session or the Analytics Token. The kill switch does not block this. */
+    app.get('/market/quotes', async (request) => s.marketData.quotes(principalOf(request).user.id, parse(QuotesQuery, request.query).instrumentKeys));
+
+    /** Upstox delivery holdings. Never the token. */
+    app.get('/portfolio/holdings', async (request) => s.marketData.holdings(principalOf(request).user.id));
 
     /** Parses a free-text option signal into the canonical instrument and suggested order fields. Places nothing. */
     app.post('/signals/parse', async (request) => {
@@ -130,16 +158,11 @@ export const marketRoutes =
 
     app.get('/analytics/pnl', async (request) => s.analytics.pnl(principalOf(request).user.id, parse(AnalyticsQuery, request.query)));
 
-    /** The public IP brokers see orders coming from: the one to whitelist with them. */
+    /** The public IP brokers see orders coming from, and whether it is one they were given. */
     app.get('/server/ip', async () => {
-      let ip: unknown;
-      try {
-        const res = await s.fetch(EGRESS_IP_URL, { signal: AbortSignal.timeout(5000) });
-        ip = ((await res.json()) as { ip?: unknown }).ip;
-      } catch {
-        ip = null;
-      }
-      if (typeof ip !== 'string' || !ip) throw new AppError(502, 'ip_lookup_failed', 'Could not look up the server IP. Try again.');
-      return { ip, liveTrading: s.config.LIVE_TRADING };
+      const ip = await egressIp();
+      if (!ip) throw new AppError(502, 'ip_lookup_failed', 'Could not look up the server IP. Try again.');
+      const registered = s.config.REGISTERED_EGRESS_IPS;
+      return { ip, registered, matches: registered.length === 0 ? null : registered.includes(ip), liveTrading: s.config.LIVE_TRADING };
     });
   };

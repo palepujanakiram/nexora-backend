@@ -7,10 +7,14 @@ import { badRequest } from '../domain/errors.ts';
 
 /** Pure rules for broker accounts: credentials from a form, the login state, and what clients see. */
 
-const STATE_TTL_MS = 15 * 60_000;
+/** How long a broker login link stays usable. Single-use on top of this. */
+export const LOGIN_STATE_TTL_MS = 10 * 60_000;
+
+/** What the apps show for an Upstox session: never a token. */
+export type ConnectionStatus = 'connected' | 'expired' | 'not_connected';
 
 /** What a login `state` carries once decrypted. */
-const LinkState = z.object({ accountId: z.string(), exp: z.number() });
+const LinkState = z.object({ accountId: z.string(), nonce: z.string().min(1), exp: z.number() });
 
 /**
  * The broker's credential fields from what the user typed. Paper accounts may
@@ -30,15 +34,15 @@ export function credentialsFrom(adapter: BrokerAdapter, given: Record<string, st
 export const flatten = (c: Credentials): Record<string, string> => ({ apiKey: c.apiKey, apiSecret: c.apiSecret, ...c.extra });
 
 /**
- * The `state` carried through a broker's login redirect: the account id and an
- * expiry, encrypted (and so authenticated) with the server's key.
+ * The `state` carried through a broker's login redirect: the account id, a
+ * single-use nonce and an expiry, encrypted with the server's key.
  */
-export function encodeState(box: SecretBox, accountId: string, now: Date): string {
-  return Buffer.from(box.encrypt(JSON.stringify({ accountId, exp: now.getTime() + STATE_TTL_MS }))).toString('base64url');
+export function encodeState(box: SecretBox, accountId: string, nonce: string, now: Date): string {
+  return Buffer.from(box.encrypt(JSON.stringify({ accountId, nonce, exp: now.getTime() + LOGIN_STATE_TTL_MS }))).toString('base64url');
 }
 
-/** The account id in a login [state]. Throws 400 when it's missing, forged or expired. */
-export function decodeState(box: SecretBox, state: string | undefined, now: Date): string {
+/** The account id and nonce in a login [state]. Throws 400 when it's missing, forged or expired. */
+export function decodeState(box: SecretBox, state: string | undefined, now: Date): { accountId: string; nonce: string } {
   if (!state) throw badRequest('The broker redirect carried no state.');
   let json: unknown;
   try {
@@ -50,7 +54,7 @@ export function decodeState(box: SecretBox, state: string | undefined, now: Date
   if (!result.success) throw badRequest('This login link is invalid. Start again from the app.');
   const parsed = result.data;
   if (parsed.exp < now.getTime()) throw badRequest('This login link has expired. Start again from the app.');
-  return parsed.accountId;
+  return { accountId: parsed.accountId, nonce: parsed.nonce };
 }
 
 export function maskKey(key: string): string {
@@ -65,6 +69,14 @@ function health(a: BrokerAccountRecord, now: Date): string {
   return a.tokenState === 'valid' && expired ? 'expired' : a.tokenState;
 }
 
+/** `valid` is connected, `none` is not connected, and anything else needs a fresh login. */
+export function connectionOf(a: BrokerAccountRecord, now: Date): ConnectionStatus {
+  const state = health(a, now);
+  if (state === 'valid') return 'connected';
+  if (state === 'none') return 'not_connected';
+  return 'expired';
+}
+
 /** What clients see: never a secret or token, and only a masked API key. */
 export function accountView(a: BrokerAccountRecord, apiKey: string, now: Date) {
   const paper = a.mode === 'paper';
@@ -76,6 +88,7 @@ export function accountView(a: BrokerAccountRecord, apiKey: string, now: Date) {
     apiKeyMasked: maskKey(apiKey),
     token: {
       state: health(a, now),
+      connection: connectionOf(a, now),
       expiresAt: paper ? null : a.tokenExpiresAt?.toISOString() ?? null,
       lastAuthAt: a.lastAuthAt?.toISOString() ?? null,
       message: paper ? null : a.tokenMessage,

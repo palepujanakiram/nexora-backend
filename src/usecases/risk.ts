@@ -21,6 +21,8 @@ export interface RiskDeps {
   enforceMarketHours: boolean;
   /** Most rupees (in paise) one order may be worth on one account. */
   maxNotionalPaise: Paise;
+  /** Most units (shares or F&O quantity) one order may carry. */
+  maxQuantity: number;
   /** Server-wide cap on broker orders per user per day, on top of the plan's. */
   maxOrdersPerDay: number;
 }
@@ -67,7 +69,15 @@ export class RiskService {
     if (today + legCount > cap) {
       throw new AppError(429, 'daily_order_cap', `That would exceed the daily limit of ${cap} orders (${today} placed today).`);
     }
+    this.checkQuantity(intent.quantity);
     this.checkNotional(intent.quantity, intent.pricePaise ?? intent.triggerPaise ?? intent.referencePricePaise);
+  }
+
+  /** One order's quantity must stay under the limit. */
+  checkQuantity(quantity: number): void {
+    if (quantity > this.d.maxQuantity) {
+      throw new AppError(422, 'max_quantity', `Quantity ${quantity} is over the limit of ${this.d.maxQuantity} per order.`);
+    }
   }
 
   /** One account's order value must stay under the limit. Market orders need the price the user saw. */

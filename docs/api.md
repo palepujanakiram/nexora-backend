@@ -20,10 +20,10 @@ Requests and responses are JSON. Prices are rupee strings with up to two decimal
 | 403 | `forbidden` | Wrong admin credential, or a client not allowed that grant. |
 | 404 | `not_found` | No such resource (or it's someone else's), or no such endpoint. |
 | 409 | `conflict`, `order_busy`, `idempotency_in_progress` | Duplicate, another change to the same order is running, or the same key is still being processed. |
-| 422 | `market_closed`, `max_notional`, `idempotency_mismatch` | A risk check refused the order, or the key was used for a different request. |
+| 422 | `market_closed`, `max_notional`, `max_quantity`, `idempotency_mismatch` | A risk check refused the order, or the key was used for a different request. |
 | 429 | `rate_limited`, `daily_order_cap`, `otp_attempts` | Too many requests, too many orders today, or too many wrong codes. `details.retry_after_seconds` when known. |
 | 502 | `broker_error`, `payment_provider_error`, `otp_send_failed` | An outside provider failed. |
-| 503 | `kill_switch`, `billing_unavailable`, `otp_unavailable` | Trading paused, or a feature not configured. |
+| 503 | `kill_switch`, `billing_unavailable`, `otp_unavailable`, `upstox_not_configured` | Trading paused, a feature not configured, or the Upstox client id and secret are not in the secrets manager. |
 | 500 | `internal` | A bug. Details are in the server log only. |
 
 ## Sign-up and sign-in (OTP, multi-client)
@@ -153,7 +153,24 @@ The `credentials` keys are the broker's `credentialFields` (Upstox also needs `r
 | `PATCH /broker-accounts/:id` | `{ mode: "live" \| "paper" }` |
 | `GET /broker-accounts/:id/relink` | A fresh `link` challenge, for daily re-login. |
 | `POST /broker-accounts/:id/link` | `{ params: { request_token: "…" } }` (Kite), `{ params: { code: "…" } }` (Upstox), `{ params: { totp: "123456" } }` (Angel One, and Groww optionally), or `{ params: { url: "<the full redirect URL>" } }`. |
-| `DELETE /broker-accounts/:id` | Unlinks and deletes the stored credentials. `204`. |
+| `DELETE /broker-accounts/:id` | Logs out at the broker when it has a logout call, then unlinks and deletes the stored credentials. `204`. |
+| `POST /broker-accounts/:id/disconnect` | Logs out, then deletes the token only. Credentials stay, so Connect works again. `204`. |
+
+### Upstox, one owner
+
+The apps never send the client id or secret. Those are `UPSTOX_CLIENT_ID` and `UPSTOX_CLIENT_SECRET` on the server. Register this callback with Upstox (the `/api/v1` prefix is accepted on every path):
+
+`https://<PUBLIC_URL>/api/v1/brokers/upstox/callback`
+
+| | |
+|---|---|
+| `GET /brokers/upstox/connect` | Returns `{ accountId, url, expiresInSeconds: 600 }`. The `state` in `url` is random, single-use and expires in 10 minutes. The first call creates the live account. `503 upstox_not_configured` until the secrets are set. |
+| `GET /brokers/upstox/status` | `{ status: "connected" \| "expired" \| "not_connected", accountId, expiresAt, canTrade, marketData, killSwitch, tradingEnabled }`. Never the token. `tradingEnabled` is false when the session is unusable or the kill switch is on. Quotes and holdings keep working. |
+| `POST /brokers/upstox/disconnect` | Logs out at Upstox (`DELETE /v2/logout`), then deletes the stored token. `204`. |
+
+The login link is consumed on the callback. Replaying it does not exchange the code again. A job at 06:05 IST flags the expired session and pushes `relink_needed` on `/stream`: that is the morning reconnect reminder. Upstox tokens expire at 03:30 IST and cannot be refreshed.
+
+`UPSTOX_ANALYTICS_TOKEN` is optional. It is read-only (quotes, and holdings and positions for the single live Upstox account). It cannot place orders. It is not used for holdings when more than one live Upstox account exists.
 
 Sessions end daily: Kite and Groww at 06:00 IST, Upstox at 03:30 IST. A job at 06:05 IST renews Angel One sessions headlessly and flags the others as `needs_user_action`; the app gets a `relink_needed` event on `/stream`.
 
@@ -227,7 +244,7 @@ Every write needs an **`Idempotency-Key`** header (8–200 characters, unique pe
 
 **Error codes on legs:** `AUTH_EXPIRED`, `INSUFFICIENT_FUNDS`, `RATE_LIMITED`, `MARKET_CLOSED`, `INVALID_SYMBOL` (also: no mapping for that broker), `REJECTED_BY_EXCHANGE`, `UNSUPPORTED` (the broker can't do this order type, product or exchange; refused before sending), `NOT_IN_PLAN`, `NOT_FOUND`, `TIMEOUT` / `BROKER_UNAVAILABLE` (the leg is `UNKNOWN`), `DRY_RUN` (`LIVE_TRADING` is off), `UNKNOWN`.
 
-Before any leg is sent the server checks the kill switch, market hours (09:15–15:30 IST on weekdays, minus `/admin/holidays`), the plan's fan-out width, the daily order cap (plan, and `RISK_MAX_ORDERS_PER_DAY`), and the order value per account (`RISK_MAX_NOTIONAL_RUPEES`).
+Before any leg is sent the server checks the kill switch, market hours (09:15–15:30 IST on weekdays, minus `/admin/holidays`), the plan's fan-out width, the daily order cap (plan, and `RISK_MAX_ORDERS_PER_DAY`), the quantity (`RISK_MAX_QUANTITY`), and the order value per account (`RISK_MAX_NOTIONAL_RUPEES`). A timeout still becomes `UNKNOWN` and is reconciled from the order book; it is not resent.
 
 ### `POST /orders/:id/cancel` (never gated by subscription)
 
@@ -264,9 +281,13 @@ The exit is its own order (`kind: "EXIT"`, `exitOf` the entry), tracked the same
 | `GET /orders/:id` | `{ parentOrderId, kind, exitOf, status, instrumentId, side, quantity, orderType, product, price, triggerPrice, referencePrice, algoId, clientId, createdAt, updatedAt, legs }` |
 | `GET /orders/:id/legs/:legId/events` | The leg's audit trail: every transition with the raw broker request and response (no credentials). |
 
-## Positions
+## Positions, holdings and quotes
 
-`GET /positions` (never gated): live from each broker. An account whose broker call fails is reported with `error` rather than dropped.
+`GET /positions` and `GET /portfolio/positions` (never gated): live from each broker. An account whose broker call fails is reported with `error` rather than dropped. The kill switch does not block them.
+
+`GET /portfolio/holdings`: delivery holdings on the signed-in user's live Upstox account.
+
+`GET /market/quotes?instrumentKeys=NSE_EQ|INE002A01018,NSE_EQ|INE009A01021`: up to 500 Upstox instrument keys. Prices are rupee strings. Uses the daily session, or the Analytics Token when that session has expired.
 
 ```json
 { "accounts": [{ "accountId": "ba_1", "broker": "zerodha", "mode": "live", "syncedAt": "…",
@@ -309,11 +330,12 @@ A bad token closes the socket with code `4401`.
 
 ## Webhooks and redirects (public)
 
-- `GET /broker-callback/:broker`: where Kite and Upstox send the browser after login. The encrypted `state` names the account and expires after 15 minutes.
+- `GET /broker-callback/:broker` and `GET /brokers/upstox/callback`: where Kite and Upstox send the browser after login. The encrypted `state` names the account, expires after 10 minutes, and works once.
 - `POST /webhooks/:broker`: broker order postbacks (Kite's are checked against the account's API secret). They only trigger a fresh read of the order from the broker; their contents are never trusted.
 
 ## Other
 
-- `GET /health` (public): `{ status, service, version, liveTrading, billing }`
+- `GET /health` (public): `{ status, service, version, liveTrading, billing }`. When `REGISTERED_EGRESS_IPS` is set, it also returns `egress: { ip, registered, matches }` and `status` is `egress_mismatch` when the egress IP is not one of them. The HTTP status stays 200.
 - `GET /docs` (public): Swagger UI for every endpoint. The OpenAPI document is `GET /docs/json`.
-- `GET /server/ip`: the egress IP brokers see. Register it with every broker.
+- `GET /server/ip`: `{ ip, registered, matches, liveTrading }`. `matches` is null until `REGISTERED_EGRESS_IPS` is set.
+- Every path is also served with an `/api/v1` prefix (`/api/v1/orders`, `/api/v1/brokers/upstox/callback`, and the rest).

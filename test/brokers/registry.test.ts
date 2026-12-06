@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
+import type { BrokerAdapter } from '../../src/brokers/adapter.ts';
 import { BROKER_MODULES, BrokerRegistry } from '../../src/brokers/registry.ts';
 import { PaperBroker } from '../../src/brokers/paper.ts';
 import { AppError } from '../../src/domain/errors.ts';
 import { testDb } from '../db.ts';
-import { clock } from '../helpers.ts';
+import { clock, ctx, fakeFetch, json } from '../helpers.ts';
 
 describe('BrokerRegistry', () => {
   it('runs every standard broker', () => {
@@ -36,5 +37,20 @@ describe('BrokerRegistry', () => {
     expect(registry.list()).toEqual([paper]);
     expect(registry.get('paper')).toBe(paper);
     expect(registry.has('zerodha')).toBe(false);
+  });
+
+  it('serves quotes and holdings from Upstox only; other brokers log out as a no-op', async () => {
+    const registry = BrokerRegistry.standard({ clock });
+    const c = ctx(fakeFetch(() => json({})));
+    for (const adapter of registry.list()) {
+      if (adapter.code === 'upstox') continue;
+      await expect(adapter.getQuotes(c, ['NSE_EQ|X'])).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+      await expect(adapter.getHoldings(c)).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+      await adapter.logout(c);
+    }
+    const paper: BrokerAdapter = new PaperBroker({ db: await testDb(), clock });
+    await expect(paper.getQuotes(c, ['X'])).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+    await expect(paper.getHoldings(c)).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+    await paper.logout(c);
   });
 });

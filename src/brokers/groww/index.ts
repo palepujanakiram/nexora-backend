@@ -5,8 +5,12 @@ import { nextIstTime } from '../../domain/ist.ts';
 import { brokerRupeesToPaise, rupeeNumber } from '../../domain/money.ts';
 import { needsTrigger, type OrderType, type Product } from '../../domain/order.ts';
 import {
+  noRemoteLogout,
+  remoteReadsUnavailable,
   standardModifyProblem,
   type AccountContext,
+  type BrokerHolding,
+  type BrokerQuote,
   type BrokerAck,
   type BrokerAdapter,
   type BrokerInstrument,
@@ -198,6 +202,18 @@ export class GrowwAdapter implements BrokerAdapter {
       }
     }
     return out;
+  }
+
+  async getQuotes(): Promise<BrokerQuote[]> {
+    return remoteReadsUnavailable(this.label, 'quotes');
+  }
+
+  async getHoldings(): Promise<BrokerHolding[]> {
+    return remoteReadsUnavailable(this.label, 'holdings');
+  }
+
+  async logout(): Promise<void> {
+    return noRemoteLogout();
   }
 
   private headers(ctx: AccountContext): Record<string, string> {

@@ -4,8 +4,10 @@ import {
   type BrokerAck,
   type BrokerAdapter,
   type BrokerInstrument,
+  type BrokerHolding,
   type BrokerOrder,
   type BrokerPosition,
+  type BrokerQuote,
   type Credentials,
   type ModifyRequest,
   type NeedsUserAction,
@@ -142,7 +144,7 @@ export class BrokerGateway {
   async needsRelink(account: BrokerAccountRecord, reason: string): Promise<void> {
     await this.d.accounts.setTokenState(account.id, 'needs_user_action', reason);
     this.d.events.publish(account.userId, { type: 'relink_needed', accountId: account.id, broker: account.broker, message: reason });
-    this.d.log.warn({ accountId: account.id, broker: account.broker, reason }, 'broker account needs re-linking');
+    this.d.log.warn({ accountId: account.id, broker: account.broker, reason, event: 'reconnect_reminder' }, 'broker account needs re-linking');
   }
 
   /**
@@ -198,7 +200,44 @@ export class BrokerGateway {
   }
 
   async positions(accountId: string): Promise<BrokerPosition[]> {
+    const account = await this.account(accountId);
+    if (account.mode === 'live' && !hasLiveSession(account, this.d.clock())) {
+      const readOnly = await this.soleReadOnlyContext(account);
+      if (readOnly) return this.brokerAdapter(account.broker).getPositions(readOnly);
+    }
     return this.withAccount(accountId, async (a, ctx) => a.getPositions(ctx));
+  }
+
+  /**
+   * Quotes for [keys]. A live Upstox session wins. Otherwise the Analytics
+   * Token is used, including when [accountId] is null (market data is not
+   * private to one login).
+   */
+  async quotes(accountId: string | null, keys: readonly string[]): Promise<BrokerQuote[]> {
+    const adapter = this.brokerAdapter('upstox');
+    if (accountId) {
+      const account = await this.account(accountId);
+      if (account.broker === 'upstox' && account.mode === 'live' && hasLiveSession(account, this.d.clock())) {
+        return this.withAccount(accountId, async (a, ctx) => a.getQuotes(ctx, keys));
+      }
+    }
+    const token = adapter.readOnlyAccessToken;
+    if (token) return adapter.getQuotes(this.readOnlyContext(adapter, token), keys);
+    if (accountId) await this.ensureSession(await this.account(accountId));
+    throw new BrokerError('AUTH_EXPIRED', 'Connect Upstox to load quotes.');
+  }
+
+  /** Holdings for one Upstox account. The Analytics Token is used only when it is the only live Upstox account. */
+  async holdings(accountId: string): Promise<BrokerHolding[]> {
+    const account = await this.account(accountId);
+    if (account.broker !== 'upstox' || account.mode !== 'live') {
+      throw new BrokerError('AUTH_EXPIRED', 'Connect Upstox to see holdings.');
+    }
+    if (hasLiveSession(account, this.d.clock())) return this.withAccount(accountId, async (a, ctx) => a.getHoldings(ctx));
+    const readOnly = await this.soleReadOnlyContext(account);
+    if (readOnly) return this.brokerAdapter('upstox').getHoldings(readOnly);
+    await this.ensureSession(account);
+    throw new BrokerError('AUTH_EXPIRED', 'The Upstox session has expired. Reconnect to see holdings.');
   }
 
   /** Whether [req] is allowed on [current] by the account's broker. */
@@ -225,6 +264,37 @@ export class BrokerGateway {
           http: new BrokerHttp({ broker, fetch: this.d.fetch, timeoutMs: 120_000, dryRun: this.dryRun, log: this.d.log }),
         };
     return adapter.fetchInstrumentMaster(ctx);
+  }
+
+  /**
+   * The Analytics Token stands in for the daily login only for the one personal
+   * Upstox account. A second live Upstox account must not read that portfolio.
+   */
+  private async soleReadOnlyContext(account: BrokerAccountRecord): Promise<AccountContext | null> {
+    if (account.broker !== 'upstox') return null;
+    const adapter = this.brokerAdapter('upstox');
+    const token = adapter.readOnlyAccessToken;
+    if (!token) return null;
+    const live = (await this.d.accounts.listAll()).filter((a) => a.broker === 'upstox' && a.mode === 'live');
+    if (live.length !== 1 || live[0]?.id !== account.id) return null;
+    return this.readOnlyContext(adapter, token);
+  }
+
+  /** A context that sends the Analytics Token and never a stored session. */
+  private readOnlyContext(adapter: BrokerAdapter, accessToken: string): AccountContext {
+    return {
+      accountId: 'upstox-analytics',
+      credentials: { apiKey: '', apiSecret: '', extra: {} },
+      token: { accessToken, refreshToken: null, expiresAt: new Date(this.d.clock().getTime() + 86_400_000) },
+      http: new BrokerHttp({
+        broker: adapter.code,
+        fetch: this.d.fetch,
+        timeoutMs: this.d.timeoutMs,
+        dryRun: false,
+        log: this.d.log.child({ broker: adapter.code, accountId: 'upstox-analytics' }),
+        acquire: async () => this.d.limiter.acquire('upstox-analytics', adapter.capabilities.ratePerSecond),
+      }),
+    };
   }
 
   private async account(id: string): Promise<BrokerAccountRecord> {

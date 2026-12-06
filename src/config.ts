@@ -80,8 +80,30 @@ const ConfigSchema = z
     /** SEBI algo id stamped on orders, once the exchange issues one. */
     ALGO_ID: optionalText,
 
+    /**
+     * The Upstox app's client id and secret. They live in the secrets manager.
+     * The apps never send them. Both are set, or neither is.
+     */
+    UPSTOX_CLIENT_ID: optionalText,
+    UPSTOX_CLIENT_SECRET: optionalText,
+    /** Where Upstox sends the browser. Defaults to `<PUBLIC_URL>/api/v1/brokers/upstox/callback`. */
+    UPSTOX_REDIRECT_URI: optionalText,
+    /** Optional 1-year read-only token. Market data and holdings; never orders. */
+    UPSTOX_ANALYTICS_TOKEN: optionalText,
+    /** Egress IPs registered with the brokers (one main, an optional backup). Empty skips the check. */
+    REGISTERED_EGRESS_IPS: z
+      .string()
+      .default('')
+      .transform((v) =>
+        v
+          .split(',')
+          .map((ip) => ip.trim())
+          .filter(Boolean),
+      ),
+
     RISK_ENFORCE_MARKET_HOURS: flag(true),
     RISK_MAX_NOTIONAL_RUPEES: z.coerce.number().positive().default(1_000_000),
+    RISK_MAX_QUANTITY: z.coerce.number().int().min(1).default(100_000),
     RISK_MAX_ORDERS_PER_DAY: z.coerce.number().int().min(1).default(500),
 
     /** Off: every user may trade (one operator's own accounts). On: trading needs a paid subscription. */
@@ -124,6 +146,14 @@ const ConfigSchema = z
   .refine((c) => !c.BILLING_ENABLED || (c.RAZORPAY_KEY_ID && c.RAZORPAY_KEY_SECRET && c.RAZORPAY_WEBHOOK_SECRET), {
     path: ['BILLING_ENABLED'],
     message: 'RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET are required when BILLING_ENABLED=true',
+  })
+  .refine((c) => (c.UPSTOX_CLIENT_ID === null) === (c.UPSTOX_CLIENT_SECRET === null), {
+    path: ['UPSTOX_CLIENT_ID'],
+    message: 'UPSTOX_CLIENT_ID and UPSTOX_CLIENT_SECRET must both be set, or neither',
+  })
+  .refine((c) => c.UPSTOX_REDIRECT_URI === null || z.url().safeParse(c.UPSTOX_REDIRECT_URI).success, {
+    path: ['UPSTOX_REDIRECT_URI'],
+    message: 'UPSTOX_REDIRECT_URI must be an absolute URL',
   });
 
 export type Config = z.output<typeof ConfigSchema>;

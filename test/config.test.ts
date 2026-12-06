@@ -30,7 +30,13 @@ describe('loadConfig', () => {
       ALGO_ID: null,
       RISK_ENFORCE_MARKET_HOURS: true,
       RISK_MAX_NOTIONAL_RUPEES: 1_000_000,
+      RISK_MAX_QUANTITY: 100_000,
       RISK_MAX_ORDERS_PER_DAY: 500,
+      UPSTOX_CLIENT_ID: null,
+      UPSTOX_CLIENT_SECRET: null,
+      UPSTOX_REDIRECT_URI: null,
+      UPSTOX_ANALYTICS_TOKEN: null,
+      REGISTERED_EGRESS_IPS: [],
       BILLING_ENABLED: false,
       GRACE_DAYS: 3,
       ENTITLEMENT_CACHE_SECONDS: 30,
@@ -103,6 +109,8 @@ describe('loadConfig', () => {
     );
     expect(() => load({ PORT: '70000', LIVE_TRADING: 'maybe' })).toThrow(/PORT: .*; LIVE_TRADING: /);
     expect(() => load({ PUBLIC_URL: 'not a url' })).toThrow('PUBLIC_URL');
+    expect(() => load({ UPSTOX_CLIENT_ID: 'id-only' })).toThrow('UPSTOX_CLIENT_ID and UPSTOX_CLIENT_SECRET must both be set');
+    expect(() => load({ UPSTOX_REDIRECT_URI: 'not a url' })).toThrow('UPSTOX_REDIRECT_URI');
   });
 
   it('accepts a production msg91 setup', () => {

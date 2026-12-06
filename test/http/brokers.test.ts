@@ -55,7 +55,7 @@ describe('POST /broker-accounts', () => {
         label: 'Practice',
         mode: 'paper',
         apiKeyMasked: '',
-        token: { state: 'valid', expiresAt: null, lastAuthAt: null, message: null },
+        token: { state: 'valid', connection: 'connected', expiresAt: null, lastAuthAt: null, message: null },
         createdAt: '2026-10-27T04:00:00.000Z',
       },
       link: { kind: 'input', fields: [], message: 'Paper accounts need no broker login.', url: null },

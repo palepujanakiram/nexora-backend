@@ -1,4 +1,4 @@
-import type { RawExchange } from '../domain/broker-error.ts';
+import { BrokerError, type RawExchange } from '../domain/broker-error.ts';
 import type { BrokerSymbol, Exchange, InstrumentType } from '../domain/instrument.ts';
 import type { Paise } from '../domain/money.ts';
 import type { LegStatus, OrderType, Product, Side } from '../domain/order.ts';
@@ -158,6 +158,34 @@ export interface BrokerPosition {
   pnlPaise: Paise | null;
 }
 
+/** A full quote. Prices are paise; missing numbers stay null. */
+export interface BrokerQuote {
+  instrumentKey: string;
+  tradingSymbol: string;
+  lastPricePaise: Paise | null;
+  averagePricePaise: Paise | null;
+  openPaise: Paise | null;
+  highPaise: Paise | null;
+  lowPaise: Paise | null;
+  closePaise: Paise | null;
+  volume: number | null;
+}
+
+/** A delivery holding from a previous session, as the broker reports it. */
+export interface BrokerHolding {
+  isin: string;
+  tradingSymbol: string;
+  companyName: string;
+  exchange: string;
+  instrumentKey: string;
+  quantity: number;
+  t1Quantity: number;
+  averagePricePaise: Paise | null;
+  lastPricePaise: Paise | null;
+  closePricePaise: Paise | null;
+  pnlPaise: Paise | null;
+}
+
 /** An order update a broker posted to us. It's only a hint: the leg is then re-read from the broker. */
 export interface WebhookHint {
   brokerOrderId: string;
@@ -169,6 +197,12 @@ export interface BrokerAdapter {
   readonly code: string;
   readonly label: string;
   readonly capabilities: Capabilities;
+  /**
+   * A long-lived read-only token (Upstox's Analytics Token). It can load
+   * quotes, holdings and positions after the daily login expires. It cannot
+   * place, modify or cancel orders.
+   */
+  readonly readOnlyAccessToken?: string | null;
   /** What the user enters when linking an account (beyond the label). */
   readonly credentialFields: readonly CredentialField[];
 
@@ -193,8 +227,13 @@ export interface BrokerAdapter {
    */
   modifyProblem(current: BrokerOrder, req: ModifyRequest): string | null;
 
-  // Positions
+  // Positions, holdings and quotes. Reads stay available when a broker offers a read-only token.
   getPositions(ctx: AccountContext): Promise<BrokerPosition[]>;
+  getQuotes(ctx: AccountContext, instrumentKeys: readonly string[]): Promise<BrokerQuote[]>;
+  getHoldings(ctx: AccountContext): Promise<BrokerHolding[]>;
+
+  /** Ends the broker session. A no-op for brokers that have no logout call. */
+  logout(ctx: AccountContext): Promise<void>;
 
   // Updates
   parseWebhook?(body: unknown, headers: Readonly<Record<string, string | string[] | undefined>>): WebhookHint | null;
@@ -210,4 +249,14 @@ export function standardModifyProblem(caps: Capabilities, current: BrokerOrder, 
     return `Quantity must be more than the ${current.filledQty} already filled.`;
   }
   return null;
+}
+
+/** Quotes and holdings a broker does not offer. */
+export async function remoteReadsUnavailable(label: string, what: 'quotes' | 'holdings'): Promise<never> {
+  throw new BrokerError('UNSUPPORTED', `${label} ${what} are not served by this connection.`);
+}
+
+/** Brokers whose session simply expires have nothing to call on disconnect. */
+export async function noRemoteLogout(): Promise<void> {
+  // Nothing to revoke.
 }

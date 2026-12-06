@@ -3,8 +3,12 @@ import { nextIstTime } from '../../domain/ist.ts';
 import { brokerRupeesToPaise, rupees } from '../../domain/money.ts';
 import type { OrderType, Product } from '../../domain/order.ts';
 import {
+  noRemoteLogout,
+  remoteReadsUnavailable,
   standardModifyProblem,
   type AccountContext,
+  type BrokerHolding,
+  type BrokerQuote,
   type BrokerAck,
   type BrokerAdapter,
   type BrokerInstrument,
@@ -211,6 +215,18 @@ export class AngelOneAdapter implements BrokerAdapter {
         pnlPaise: brokerRupeesToPaise(r['pnl']),
       };
     });
+  }
+
+  async getQuotes(): Promise<BrokerQuote[]> {
+    return remoteReadsUnavailable(this.label, 'quotes');
+  }
+
+  async getHoldings(): Promise<BrokerHolding[]> {
+    return remoteReadsUnavailable(this.label, 'holdings');
+  }
+
+  async logout(): Promise<void> {
+    return noRemoteLogout();
   }
 
   private headers(ctx: AccountContext, authed: boolean): Record<string, string> {

@@ -7,6 +7,8 @@ import { ZerodhaAdapter } from './zerodha/index.ts';
 
 export interface AdapterDeps {
   clock: () => Date;
+  /** Upstox Analytics Token, when the owner generated one. Read-only. */
+  upstoxAnalyticsToken?: string | null;
 }
 
 /**
@@ -15,7 +17,7 @@ export interface AdapterDeps {
  */
 export const BROKER_MODULES: Readonly<Record<string, (deps: AdapterDeps) => BrokerAdapter>> = {
   zerodha: (deps) => new ZerodhaAdapter(deps),
-  upstox: (deps) => new UpstoxAdapter(deps),
+  upstox: (deps) => new UpstoxAdapter({ clock: deps.clock, analyticsToken: deps.upstoxAnalyticsToken ?? null }),
   angelone: (deps) => new AngelOneAdapter(deps),
   groww: (deps) => new GrowwAdapter(deps),
 };
