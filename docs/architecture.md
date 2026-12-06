@@ -33,7 +33,7 @@ It's a modular monolith with Clean Architecture layers: `domain` (pure rules), t
 
 ## Order lifecycle
 
-1. **Before anything is sent:** the entitlement check (`402` if not paid), intent validation (lot size, tick, price/trigger vs. order type), and risk (kill switch, market hours and holidays, fan-out width, daily cap, order value). Per-leg pre-checks follow: broker capabilities, the plan's brokers, and the instrument mapping. Refused legs are stored as `REJECTED` with a reason.
+1. **Before anything is sent:** the entitlement check (`402` if not paid), intent validation (lot size, tick, price/trigger vs. order type), and risk (kill switch, market hours and holidays, fan-out width, daily cap, order value). A broker that accepts after-market orders (Upstox) is still sent outside the session, with that flag set; the other legs are refused. Per-leg pre-checks follow: broker capabilities, the plan's brokers, and the instrument mapping. Refused legs are stored as `REJECTED` with a reason.
 2. The parent and its legs are stored as `PENDING_SUBMIT`, all in one transaction.
 3. **Each leg is submitted in parallel.** On an ack the leg becomes `SUBMITTED`, and the order is then *read back* to get its real state. A timeout, network error or 5xx makes it `UNKNOWN` with reconciliation scheduled. Any other error makes it `REJECTED` with the normalised code.
 4. Every change writes an `order_events` row (append-only, enforced by a trigger) with the raw exchange, recomputes the parent's status from its legs, publishes to `/stream`, and, when the leg is finished, writes an analytics outbox row in the same transaction.

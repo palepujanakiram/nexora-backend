@@ -101,6 +101,12 @@ export class OrderSupport {
     };
   }
 
+  /** A broker that accepts after-market orders is told so when the regular session is closed. */
+  private async sendAsAfterMarket(parent: ParentOrder, leg: Leg): Promise<boolean> {
+    const exchange = (await this.instrument(parent.instrumentId)).exchange;
+    return (await this.d.risk.marketClosed(exchange)) && this.d.gateway.adapterFor(leg).capabilities.afterMarketOrders;
+  }
+
   /** Sends one leg to its broker, then reads it back. Never throws: the leg records what happened. */
   async submit(userId: string, parent: ParentOrder, leg: Leg, symbol: BrokerSymbol): Promise<void> {
     const { gateway, legs } = this.d;
@@ -115,9 +121,10 @@ export class OrderSupport {
         pricePaise: leg.pricePaise,
         triggerPaise: leg.triggerPaise,
         clientRef: leg.clientRef,
-        algoId: parent.algoId,
-        referencePricePaise: parent.referencePricePaise,
-      });
+      algoId: parent.algoId,
+      referencePricePaise: parent.referencePricePaise,
+      afterMarket: await this.sendAsAfterMarket(parent, leg),
+    });
       const submitted = { status: 'SUBMITTED' as const, brokerOrderId: ack.brokerOrderId, submittedAt, reconcileAt: legs.nextCheck(0) };
       await legs.refresh(await legs.update(leg, submitted, { action: 'place', source: 'api', raw: ack.raw }, userId), 'api', userId);
     } catch (e) {

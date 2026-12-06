@@ -48,6 +48,7 @@ const CAPABILITIES: Capabilities = {
   ratePerSecond: 10,
   headlessRefresh: false,
   webhooks: true,
+  afterMarketOrders: false,
 };
 
 const KITE_STATES: Record<string, BrokerState> = {

@@ -20,6 +20,7 @@ const place = (overrides: Partial<PlaceRequest> = {}): PlaceRequest => ({
   clientRef: 'NXabc123',
   algoId: null,
   referencePricePaise: null,
+  afterMarket: false,
   ...overrides,
 });
 
@@ -54,7 +55,7 @@ describe('UpstoxAdapter metadata', () => {
     expect(upstox.code).toBe('upstox');
     expect(upstox.label).toBe('Upstox');
     expect(upstox.instrumentsNeedSession).toBe(false);
-    expect(upstox.capabilities).toMatchObject({ headlessRefresh: false, webhooks: true, ratePerSecond: 10 });
+    expect(upstox.capabilities).toMatchObject({ headlessRefresh: false, webhooks: true, ratePerSecond: 10, afterMarketOrders: true });
     expect(upstox.capabilities.orderTypes).toEqual(['MARKET', 'LIMIT', 'SL', 'SL_M']);
     expect(upstox.credentialFields.map((f) => f.name)).toEqual(['apiKey', 'apiSecret', 'redirectUri']);
     expect(upstox.credentialFields.every((f) => f.required)).toBe(true);
@@ -139,6 +140,9 @@ describe('UpstoxAdapter orders', () => {
       is_amo: false,
       slice: false,
     });
+    const amo = fakeFetch(() => ok({ order_ids: ['2502'] }));
+    await upstox.placeOrder(ctx(amo), place({ afterMarket: true }));
+    expect(jsonOf(amo.calls[0])).toMatchObject({ is_amo: true });
     expect(JSON.stringify(ack.raw)).not.toContain('Bearer');
   });
 

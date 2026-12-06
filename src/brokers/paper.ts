@@ -30,6 +30,7 @@ const CAPABILITIES: Capabilities = {
   ratePerSecond: 50,
   headlessRefresh: true,
   webhooks: false,
+  afterMarketOrders: false,
 };
 
 interface PaperRow {

@@ -24,6 +24,11 @@ export interface Capabilities {
   headlessRefresh: boolean;
   /** Whether the broker posts order updates to `/webhooks/<broker>`. */
   webhooks: boolean;
+  /**
+   * Whether an order placed outside the regular session is accepted as an
+   * after-market order. Brokers without this are refused before anything is sent.
+   */
+  afterMarketOrders: boolean;
 }
 
 /** A field the user fills in to link or re-link an account. */
@@ -111,6 +116,8 @@ export interface PlaceRequest {
   algoId: string | null;
   /** The price the user saw. Only the paper broker uses it, to fill market orders. */
   referencePricePaise: Paise | null;
+  /** True when this order is being placed outside the regular session. Brokers that accept after-market orders use it. */
+  afterMarket: boolean;
 }
 
 /** The full desired state of the order after the modify. */

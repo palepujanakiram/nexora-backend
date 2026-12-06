@@ -123,7 +123,7 @@ const OPERATIONS: Record<string, Operation> = {
   'GET /brokers/upstox/connect': doc('Brokers', 'user', 'Start the Upstox login', 'Returns the Upstox login URL. The state is random, single-use and expires in 10 minutes. Client id and secret stay on the server. The first call creates the live account.'),
   'GET /brokers/upstox/status': doc('Brokers', 'user', 'Upstox connection', 'connected, expired or not_connected. Never the token. tradingEnabled is false when the session is unusable or the kill switch is on. marketData stays true when an Analytics Token can still serve quotes.'),
   'POST /brokers/upstox/disconnect': doc('Brokers', 'user', 'Disconnect Upstox', 'Logs out at Upstox, then deletes the stored token.', { status: 204 }),
-  'POST /orders': doc('Orders', 'user', 'Place an order on many accounts', 'Fans one order out to each account. Needs an active subscription. Answers 207 with one result per leg.', { body: PlaceOrderBody, status: 207, idempotent: true }),
+  'POST /orders': doc('Orders', 'user', 'Place an order on many accounts', 'Fans one order out to each account. Needs an active subscription. Answers 207 with one result per leg. Outside the regular session, Upstox legs are sent as after-market orders; other brokers are refused.', { body: PlaceOrderBody, status: 207, idempotent: true }),
   'GET /orders': doc('Orders', 'user', 'List orders', 'Newest first, each with its legs.', { query: ListOrdersQuery }),
   'GET /orders/:id': doc('Orders', 'user', 'Get one order', 'The parent order and every leg.'),
   'GET /orders/:id/legs/:legId/events': doc('Orders', 'user', 'Leg audit trail', 'Every status change for one leg, with the broker request and response. Credentials are stripped.'),

@@ -147,7 +147,16 @@ export class FakeUpstox {
     if (url.includes('/v3/order/place')) {
       const body = JSON.parse(bodyText(init)) as Record<string, unknown>;
       const id = `UP${this.book.length + 1}`;
-      this.book.push({ order_id: id, status: 'open', quantity: body['quantity'], filled_quantity: 0, price: body['price'], tag: body['tag'], order_type: body['order_type'] });
+      this.book.push({
+        order_id: id,
+        status: 'open',
+        quantity: body['quantity'],
+        filled_quantity: 0,
+        price: body['price'],
+        tag: body['tag'],
+        order_type: body['order_type'],
+        is_amo: body['is_amo'],
+      });
       return json({ status: 'success', data: { order_ids: [id] } });
     }
     return json({ status: 'error', errors: [{ message: `fake upstox: no route ${url}` }] }, 404);

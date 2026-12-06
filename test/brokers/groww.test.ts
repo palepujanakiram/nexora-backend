@@ -20,6 +20,7 @@ const place = (overrides: Partial<PlaceRequest> = {}): PlaceRequest => ({
   clientRef: 'NXabcdefgh12345678',
   algoId: null,
   referencePricePaise: null,
+  afterMarket: false,
   ...overrides,
 });
 

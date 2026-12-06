@@ -53,6 +53,7 @@ const CAPABILITIES: Capabilities = {
   ratePerSecond: 10,
   headlessRefresh: false,
   webhooks: false,
+  afterMarketOrders: false,
 };
 
 export class GrowwAdapter implements BrokerAdapter {

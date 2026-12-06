@@ -48,6 +48,8 @@ const CAPABILITIES: Capabilities = {
   ratePerSecond: 10,
   headlessRefresh: false,
   webhooks: true,
+  // Upstox accepts orders outside the session when is_amo is set. Its own site took a NIFTY order at 00:09 IST.
+  afterMarketOrders: true,
 };
 
 const UPSTOX_STATES: Record<string, BrokerState> = {
@@ -184,7 +186,7 @@ export class UpstoxAdapter implements BrokerAdapter {
         transaction_type: req.side,
         disclosed_quantity: 0,
         trigger_price: req.triggerPaise === null ? 0 : rupeeNumber(req.triggerPaise),
-        is_amo: false,
+        is_amo: req.afterMarket,
         // One leg must be exactly one broker order: never let Upstox split it.
         slice: false,
       },

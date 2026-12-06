@@ -11,6 +11,7 @@ const caps = (modifiable: Capabilities['modifiable']): Capabilities => ({
   ratePerSecond: 10,
   headlessRefresh: false,
   webhooks: false,
+  afterMarketOrders: false,
 });
 
 const current: BrokerOrder = {

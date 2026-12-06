@@ -188,9 +188,24 @@ describe('risk guards', () => {
     const w = await world();
     w.clock.set(new Date('2026-10-27T11:00:00Z')); // 16:30 IST
     await expect(w.place([w.paper])).rejects.toMatchObject({ code: 'market_closed' });
+    await expect(w.place([w.kiteA])).rejects.toMatchObject({ code: 'market_closed' });
     w.clock.set(NOW);
     await w.s.settings.addHoliday('2026-10-27', 'Test holiday');
     await expect(w.place([w.paper])).rejects.toMatchObject({ code: 'market_closed' });
+  });
+
+  it('sends an Upstox order outside the session as an after-market order, and still refuses brokers that do not take one', async () => {
+    const w = await world();
+    const during = await w.place([w.up]);
+    expect(by(during.legs, w.up).status).toBe('OPEN');
+    expect(defined(w.upstox.book[0])['is_amo']).toBe(false);
+
+    w.clock.set(new Date('2026-10-27T18:39:00Z')); // 00:09 IST, the time Upstox itself accepted a NIFTY order
+    const placed = await w.place([w.up, w.paper]);
+    expect(by(placed.legs, w.up)).toMatchObject({ status: 'OPEN', broker: 'upstox' });
+    expect(defined(w.upstox.book[1])['is_amo']).toBe(true);
+    expect(by(placed.legs, w.paper)).toMatchObject({ status: 'REJECTED', error: { code: 'MARKET_CLOSED', message: 'NFO is closed now.' } });
+    expect(w.kite.orders.size).toBe(0);
   });
 
   it('caps the quantity of one order', async () => {

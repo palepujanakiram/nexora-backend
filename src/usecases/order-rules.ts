@@ -74,6 +74,16 @@ export function preReject(
   return broken ? { code: broken[1], message: broken[2] } : null;
 }
 
+/**
+ * Refuses one leg when the session is closed and this account's broker does
+ * not accept after-market orders. The adapter is the one that would place
+ * the order, so a paper account is refused even when its live broker accepts them.
+ */
+export function closedMarketReject(marketClosed: boolean, adapter: BrokerAdapter, instrument: Instrument): PreReject | null {
+  if (!marketClosed || adapter.capabilities.afterMarketOrders) return null;
+  return { code: 'MARKET_CLOSED', message: `${instrument.exchange} is closed now.` };
+}
+
 /** A new leg of [parent] on [account]: PENDING_SUBMIT, or REJECTED with [reject]'s reason. */
 export function newLeg(
   parent: ParentOrder,

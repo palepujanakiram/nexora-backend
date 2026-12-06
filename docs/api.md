@@ -125,7 +125,7 @@ Entitlements are deliberately **not** in the access token. They're checked on ev
 { "brokers": [{ "code": "zerodha", "label": "Zerodha (Kite Connect)",
   "capabilities": { "orderTypes": ["MARKET","LIMIT","SL","SL_M"], "products": ["DELIVERY","INTRADAY","CARRYFORWARD"],
                     "exchanges": ["NSE","BSE","NFO","BFO"], "modifiable": ["price","quantity","triggerPrice","orderType"],
-                    "ratePerSecond": 10, "headlessRefresh": false, "webhooks": true },
+                    "ratePerSecond": 10, "headlessRefresh": false, "webhooks": true, "afterMarketOrders": false },
   "credentialFields": [{ "name": "apiKey", "label": "API key", "secret": false, "required": true }, …] }, …] }
 ```
 
@@ -244,7 +244,7 @@ Every write needs an **`Idempotency-Key`** header (8–200 characters, unique pe
 
 **Error codes on legs:** `AUTH_EXPIRED`, `INSUFFICIENT_FUNDS`, `RATE_LIMITED`, `MARKET_CLOSED`, `INVALID_SYMBOL` (also: no mapping for that broker), `REJECTED_BY_EXCHANGE`, `UNSUPPORTED` (the broker can't do this order type, product or exchange; refused before sending), `NOT_IN_PLAN`, `NOT_FOUND`, `TIMEOUT` / `BROKER_UNAVAILABLE` (the leg is `UNKNOWN`), `DRY_RUN` (`LIVE_TRADING` is off), `UNKNOWN`.
 
-Before any leg is sent the server checks the kill switch, market hours (09:15–15:30 IST on weekdays, minus `/admin/holidays`), the plan's fan-out width, the daily order cap (plan, and `RISK_MAX_ORDERS_PER_DAY`), the quantity (`RISK_MAX_QUANTITY`), and the order value per account (`RISK_MAX_NOTIONAL_RUPEES`). A timeout still becomes `UNKNOWN` and is reconciled from the order book; it is not resent.
+Before any leg is sent the server checks the kill switch, market hours (09:15–15:30 IST on weekdays, minus `/admin/holidays`; currency and MCX use their own sessions), the plan's fan-out width, the daily order cap (plan, and `RISK_MAX_ORDERS_PER_DAY`), the quantity (`RISK_MAX_QUANTITY`), and the order value per account (`RISK_MAX_NOTIONAL_RUPEES`). Outside that session a new entry is `422 market_closed` when none of the selected accounts accept after-market orders. Upstox does (`afterMarketOrders` on `GET /brokers`): that leg is sent with Upstox's after-market flag, including at night and on a holiday, and the other accounts in the same fan-out are stored `REJECTED` with `MARKET_CLOSED`. A timeout still becomes `UNKNOWN` and is reconciled from the order book; it is not resent.
 
 ### `POST /orders/:id/cancel` (never gated by subscription)
 

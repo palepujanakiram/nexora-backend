@@ -5,7 +5,7 @@ import type { Paise } from '../domain/money.ts';
 import type { OrderIntent, OrderType } from '../domain/order.ts';
 import { ExitService, type ExitResult } from './exit.ts';
 import { LegActions } from './leg-actions.ts';
-import { newLeg, orderProblem, orderView, preReject } from './order-rules.ts';
+import { closedMarketReject, newLeg, orderProblem, orderView, preReject } from './order-rules.ts';
 import { OrderSupport, type FanoutResult, type OrderDeps } from './order-support.ts';
 
 export type { ExitResult } from './exit.ts';
@@ -55,7 +55,8 @@ export class OrderService {
     const problem = orderProblem(intent, instrument);
     if (problem) throw badRequest(problem);
     const accounts = await Promise.all([...new Set(input.accountIds)].map(async (id) => this.s.ownedAccount(userId, id)));
-    await this.d.risk.checkEntry(userId, intent, instrument, accounts.length, plan);
+    const acceptsAfterMarket = accounts.some((account) => this.d.gateway.adapterFor(account).capabilities.afterMarketOrders);
+    const marketClosed = await this.d.risk.checkEntry(userId, intent, instrument, accounts.length, plan, acceptsAfterMarket);
 
     const now = this.d.clock();
     const parent: ParentOrder = {
@@ -74,7 +75,9 @@ export class OrderService {
     const planned = await Promise.all(
       accounts.map(async (account) => {
         const symbol = await this.s.symbolFor(account, instrument);
-        const reject = preReject(this.d.gateway.brokerAdapter(account.broker), intent, instrument, symbol, plan.brokers);
+        const reject =
+          preReject(this.d.gateway.brokerAdapter(account.broker), intent, instrument, symbol, plan.brokers) ??
+          closedMarketReject(marketClosed, this.d.gateway.adapterFor(account), instrument);
         return { symbol, leg: newLeg(parent, account, intent.quantity, intent, reject) };
       }),
     );

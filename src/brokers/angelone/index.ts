@@ -54,6 +54,7 @@ const CAPABILITIES: Capabilities = {
   ratePerSecond: 10,
   headlessRefresh: true,
   webhooks: false,
+  afterMarketOrders: false,
 };
 
 /**
