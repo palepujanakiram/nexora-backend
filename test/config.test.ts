@@ -20,6 +20,8 @@ describe('loadConfig', () => {
       JWT_ISSUER: 'nexora-backend',
       JWT_PREVIOUS_PUBLIC_KEYS: [],
       ADMIN_TOKEN: null,
+      EPS_API_KEY: null,
+      LEVELS_API_X_API_KEY: null,
       OTP_PROVIDER: 'console',
       OTP_LENGTH: 6,
       OTP_TTL_MINUTES: 5,
@@ -57,6 +59,7 @@ describe('loadConfig', () => {
       CORS_ORIGINS: ' https://a.test , ,https://b.test',
       ADMIN_TOKEN: '   ',
       ALGO_ID: ' ALGO1 ',
+      LEVELS_API_X_API_KEY: '  levels-key  ',
     });
     expect(c).toMatchObject({
       LIVE_TRADING: true,
@@ -69,6 +72,7 @@ describe('loadConfig', () => {
       CORS_ORIGINS: ['https://a.test', 'https://b.test'],
       ADMIN_TOKEN: null,
       ALGO_ID: 'ALGO1',
+      LEVELS_API_X_API_KEY: 'levels-key',
     });
     expect(load({ ENCRYPTION_KEYS: undefined, ENCRYPTION_KEY: TEST_KEY }).ENCRYPTION_KEY).toBe(TEST_KEY);
   });

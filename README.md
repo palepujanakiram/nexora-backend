@@ -50,7 +50,7 @@ node --env-file=.env src/cli.ts create-user 9876543210
 
 ## Docs
 
-- [docs/api.md](docs/api.md): every endpoint, request and response.
+- [docs/api.md](docs/api.md): every endpoint, request and response. The same catalogue is interactive at `GET /docs` (OpenAPI).
 - [docs/architecture.md](docs/architecture.md): modules, the order lifecycle, the decisions taken, and what's still open.
 - [docs/deploy-fly.md](docs/deploy-fly.md): deploying to Fly.io with Postgres and a static egress IP.
 
@@ -64,6 +64,8 @@ See [.env.example](.env.example) for every setting and its default. The ones tha
 | `ENCRYPTION_KEYS` | `1:<base64>,2:<base64>`: 32-byte keys by version. New ciphertexts use `ENCRYPTION_KEY_VERSION` (default: the highest). **Back them up.** |
 | `JWT_PRIVATE_KEY` | Ed25519 private key (PEM) that signs access tokens. `node src/cli.ts gen-jwt-key`. |
 | `ADMIN_TOKEN` | Bearer token for `/admin/*`. Unset turns admin off. |
+| `EPS_API_KEY` | Vendor key for `GET /signals/feed`. Unset answers 503. |
+| `LEVELS_API_X_API_KEY` | Vendor key for `GET /levels`. Unset answers 503. In production this is the GitHub Actions secret `LEVELS_API_X_API_KEY`, copied to a Fly secret of the same name. |
 | `LIVE_TRADING` | `false` (default): writes to live accounts are logged, not sent. |
 | `BILLING_ENABLED` | `false` (default): everyone may trade. `true` needs the Razorpay settings. |
 | `OTP_PROVIDER` | `msg91` in production; `console` prints codes (refused in production). |

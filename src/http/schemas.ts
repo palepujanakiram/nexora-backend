@@ -107,6 +107,20 @@ export const SignalsFeedQuery = z.object({
   tfs: z.string().max(100).default('15m,30m,1H'),
   history: z.coerce.number().int().min(0).max(50).default(5),
 });
+/**
+ * Trims GET /levels. Every field is optional: omitted fields are left off the
+ * upstream request so the vendor's own defaults apply (the full levels page).
+ */
+export const LevelsQuery = z.object({
+  symbols: z.string().max(100).optional().describe('Comma-separated symbols, for example NIFTY,SENSEX.'),
+  tfs: z.string().max(100).optional().describe('Comma-separated timeframes, for example 15m,30m.'),
+  days: z.coerce.number().int().min(1).max(30).optional().describe('How many recent capture days to include.'),
+  day: isoDate.optional().describe('A single capture day, YYYY-MM-DD.'),
+  shape: z.enum(['flat', 'nested']).optional().describe('flat is the levels page; nested is the stored tree.'),
+  targets: z.enum(['possible']).optional().describe('Set to possible to drop targets below zero.'),
+  offset: z.coerce.number().int().min(0).max(100_000).optional(),
+  limit: z.coerce.number().int().min(1).max(2000).optional().describe('Page size. The vendor defaults to 2000.'),
+});
 export const CheckoutBody = z.object({ planCode: z.string().min(1).max(40) });
 export const AnalyticsQuery = z.object({
   from: isoDate.optional(),

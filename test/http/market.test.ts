@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { InstrumentRepository } from '../../src/data/instruments.ts';
-import { EPS_API_URL } from '../../src/http/routes/market.ts';
+import { EPS_API_URL, LEVELS_API_URL } from '../../src/http/routes/market.ts';
 import { signIn, testApp } from '../app.ts';
 import { NOW, anyString, defined, fakeFetch, json, text, type ErrorBody } from '../helpers.ts';
 
@@ -136,6 +136,77 @@ describe('GET /signals/feed', () => {
   it('requires sign-in', async () => {
     const t = await testApp({ env: { EPS_API_KEY: 'vendor-secret' } });
     const res = await t.app.inject({ method: 'GET', url: '/signals/feed' });
+    expect(res.statusCode).toBe(401);
+  });
+});
+
+describe('GET /levels', () => {
+  it('forwards only the query fields the caller sent, with the vendor key server-side', async () => {
+    const expected = `${LEVELS_API_URL}?symbols=NIFTY&tfs=15m&days=2&day=2026-12-04&shape=nested&targets=possible&offset=0&limit=1`;
+    const fetch = fakeFetch((url) => (url === expected ? json({ levels: [{ symbol: 'NIFTY' }], total: 1 }) : text('no', 500)));
+    const t = await testApp({ fetch, env: { LEVELS_API_X_API_KEY: 'vendor-secret' } });
+    const me = await signIn(t);
+    const res = await t.app.inject({
+      method: 'GET',
+      url: '/levels?symbols=NIFTY&tfs=15m&days=2&day=2026-12-04&shape=nested&targets=possible&offset=0&limit=1',
+      headers: me.headers,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ levels: [{ symbol: 'NIFTY' }], total: 1 });
+    expect(defined(fetch.calls[0]).headers['x-api-key']).toBe('vendor-secret');
+  });
+
+  it('calls the vendor with no query string when the caller sends none, so vendor defaults apply', async () => {
+    const fetch = fakeFetch((url) => (url === LEVELS_API_URL ? json({ levels: [] }) : text('no', 500)));
+    const t = await testApp({ fetch, env: { LEVELS_API_X_API_KEY: 'vendor-secret' } });
+    const me = await signIn(t);
+    const res = await t.app.inject({ method: 'GET', url: '/levels', headers: me.headers });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ levels: [] });
+    expect(defined(fetch.calls[0]).url).toBe(LEVELS_API_URL);
+  });
+
+  it('answers 400 for a query the levels feed does not accept', async () => {
+    const t = await testApp({ env: { LEVELS_API_X_API_KEY: 'vendor-secret' } });
+    const me = await signIn(t);
+    const res = await t.app.inject({ method: 'GET', url: '/levels?shape=tree', headers: me.headers });
+    expect(res.statusCode).toBe(400);
+    expect(res.json<ErrorBody>().error.message).toMatch(/^shape: /);
+  });
+
+  it('answers 503 levels_not_configured when LEVELS_API_X_API_KEY is unset', async () => {
+    const t = await testApp();
+    const me = await signIn(t);
+    const res = await t.app.inject({ method: 'GET', url: '/levels', headers: me.headers });
+    expect(res.statusCode).toBe(503);
+    expect(res.json<ErrorBody>().error.code).toBe('levels_not_configured');
+  });
+
+  it('answers 502 levels_unavailable when the vendor is unreachable, errors, or returns junk', async () => {
+    let answer: () => Response = () => {
+      throw new Error('offline');
+    };
+    const t = await testApp({ fetch: fakeFetch(() => answer()), env: { LEVELS_API_X_API_KEY: 'vendor-secret' } });
+    const me = await signIn(t);
+    const unreachable = await t.app.inject({ method: 'GET', url: '/levels', headers: me.headers });
+    expect(unreachable.statusCode).toBe(502);
+    expect(unreachable.json<ErrorBody>().error.code).toBe('levels_unavailable');
+    expect(unreachable.json<ErrorBody>().error.message).toBe("Couldn't reach the levels service. Try again.");
+
+    answer = () => text('bad key', 401);
+    const down = await t.app.inject({ method: 'GET', url: '/levels', headers: me.headers });
+    expect(down.statusCode).toBe(502);
+    expect(down.json<ErrorBody>().error.message).toBe('The levels service is unavailable. Try again.');
+
+    answer = () => text('not json', 200);
+    const junk = await t.app.inject({ method: 'GET', url: '/levels', headers: me.headers });
+    expect(junk.statusCode).toBe(502);
+    expect(junk.json<ErrorBody>().error.message).toBe('The levels service returned an unexpected response.');
+  });
+
+  it('requires sign-in', async () => {
+    const t = await testApp({ env: { LEVELS_API_X_API_KEY: 'vendor-secret' } });
+    const res = await t.app.inject({ method: 'GET', url: '/levels' });
     expect(res.statusCode).toBe(401);
   });
 });

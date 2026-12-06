@@ -16,6 +16,7 @@ import { adminRoutes } from './routes/admin.ts';
 import { authRoutes, publicAuthRoutes } from './routes/auth.ts';
 import { billingRoutes, razorpayWebhookRoutes } from './routes/billing.ts';
 import { brokerAccountRoutes, brokerPublicRoutes } from './routes/brokers.ts';
+import { registerOpenApi } from './openapi.ts';
 import { marketRoutes } from './routes/market.ts';
 import { orderRoutes } from './routes/orders.ts';
 import { streamRoutes } from './routes/stream.ts';
@@ -75,6 +76,9 @@ export async function buildApp(s: Services): Promise<FastifyInstance> {
     return reply.status(status).send(body);
   });
   app.setNotFoundHandler((_request, reply) => reply.status(404).send({ error: { code: 'not_found', message: 'No such endpoint.' } }));
+
+  // Before the routes, so each one is checked against the OpenAPI catalogue and shows up in /docs.
+  await registerOpenApi(app, config.PUBLIC_URL);
 
   app.get('/health', async () => ({
     status: 'ok',

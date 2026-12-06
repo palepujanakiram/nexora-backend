@@ -46,7 +46,9 @@ fly secrets set MSG91_AUTH_KEY="your-msg91-auth-key" MSG91_TEMPLATE_ID="your-dlt
 - An existing `ENCRYPTION_KEY` (from 1.x) keeps working: it's read as key version 1. Don't set `ENCRYPTION_KEYS` as well unless you mean to rotate.
 - **Keep a copy of `ENCRYPTION_KEYS` and `ADMIN_TOKEN`** in a password manager. You can't read them back from Fly, and without the encryption keys every stored broker credential is unreadable.
 - The MSG91 template must carry the `##OTP##` placeholder. If your MSG91 key is locked to IPs, add the egress IP from step 4.
-- For the Flutter web build: `fly secrets set CORS_ORIGINS="https://your-web-app.example.com"`.
+- For the Flutter web build: `fly secrets set CORS_ORIGINS="https://your-web-app.example.com"`. The live app's `fly.toml` allows `https://nexora-web-jp.fly.dev` (and local development). A Fly secret named `CORS_ORIGINS` overrides `fly.toml`, so add the web origin there too if that secret is set.
+- `GET /levels` needs `LEVELS_API_X_API_KEY` (the vendor's `x-api-key`). Store it as the GitHub Actions secret `LEVELS_API_X_API_KEY` and set the same name on Fly: `fly secrets set LEVELS_API_X_API_KEY="…"`. Do not commit the value. `GET /signals/feed` uses `EPS_API_KEY` the same way.
+- Swagger UI for every endpoint is public at `https://<your-app>.fly.dev/docs`.
 - For paid plans: `fly secrets set BILLING_ENABLED=true RAZORPAY_KEY_ID=… RAZORPAY_KEY_SECRET=… RAZORPAY_WEBHOOK_SECRET=…`, and point the Razorpay webhook at `https://<your-app>.fly.dev/webhooks/razorpay` with the `subscription.*` events.
 
 ## 4. Allocate the static egress IP

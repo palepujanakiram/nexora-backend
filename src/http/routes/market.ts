@@ -6,12 +6,47 @@ import { exchangeOf } from '../../domain/signal.ts';
 import { toPaise } from '../../domain/money.ts';
 import { instrumentId } from '../../domain/instrument.ts';
 import { principalOf } from '../app.ts';
-import { AnalyticsQuery, InstrumentQuery, ParseSignalBody, SignalsFeedQuery, parse } from '../schemas.ts';
+import { AnalyticsQuery, InstrumentQuery, LevelsQuery, ParseSignalBody, SignalsFeedQuery, parse } from '../schemas.ts';
 
 export const EGRESS_IP_URL = 'https://api.ipify.org?format=json';
 
 /** Nexora's own EMA Pivot signals API (vendor-hosted; never called from app or browser code). */
 export const EPS_API_URL = 'https://zxrzvywkyhyssajdkdpy.supabase.co/functions/v1/eps-api';
+
+/** Elliott levels for NIFTY and SENSEX premiums (vendor-hosted; the x-api-key stays on this server). */
+export const LEVELS_API_URL = 'https://zxrzvywkyhyssajdkdpy.supabase.co/functions/v1/levels-api';
+
+interface VendorFailure {
+  code: string;
+  unreachable: string;
+  status: string;
+  body: string;
+}
+
+/** Forwards a GET to a vendor JSON API. The key is a request header, never part of the URL or the response. */
+async function proxyJson(fetch: Services['fetch'], url: string, key: string, failure: VendorFailure): Promise<unknown> {
+  let upstream: Response;
+  try {
+    upstream = await fetch(url, { headers: { 'x-api-key': key } });
+  } catch {
+    throw new AppError(502, failure.code, failure.unreachable);
+  }
+  if (!upstream.ok) throw new AppError(502, failure.code, failure.status);
+  try {
+    return await upstream.json();
+  } catch {
+    throw new AppError(502, failure.code, failure.body);
+  }
+}
+
+/** Sets only the query fields the caller sent, so the vendor keeps its defaults for the rest. */
+function vendorUrl(base: string, query: Record<string, string | number | undefined>): string {
+  const target = new URL(base);
+  for (const [name, value] of Object.entries(query)) {
+    if (value !== undefined) target.searchParams.set(name, String(value));
+  }
+  return target.toString();
+}
 
 /** Instruments, positions, signals, analytics and server facts. */
 export const marketRoutes =
@@ -54,24 +89,41 @@ export const marketRoutes =
       const q = parse(SignalsFeedQuery, request.query);
       const key = s.config.EPS_API_KEY;
       if (!key) throw new AppError(503, 'eps_not_configured', 'The signals feed is not configured on this server.');
-      const target = new URL(EPS_API_URL);
-      target.searchParams.set('symbols', q.symbols);
-      target.searchParams.set('tfs', q.tfs);
-      target.searchParams.set('history', String(q.history));
-      let upstream: Response;
-      try {
-        upstream = await s.fetch(target.toString(), { headers: { 'x-api-key': key } });
-      } catch {
-        throw new AppError(502, 'eps_unavailable', "Couldn't reach the signals service. Try again.");
-      }
-      if (!upstream.ok) throw new AppError(502, 'eps_unavailable', 'The signals service is unavailable. Try again.');
-      let body: unknown;
-      try {
-        body = await upstream.json();
-      } catch {
-        throw new AppError(502, 'eps_unavailable', 'The signals service returned an unexpected response.');
-      }
-      return body;
+      const target = vendorUrl(EPS_API_URL, { symbols: q.symbols, tfs: q.tfs, history: q.history });
+      return proxyJson(s.fetch, target, key, {
+        code: 'eps_unavailable',
+        unreachable: "Couldn't reach the signals service. Try again.",
+        status: 'The signals service is unavailable. Try again.',
+        body: 'The signals service returned an unexpected response.',
+      });
+    });
+
+    /**
+     * Elliott levels (index and option-premium readings) from Nexora's levels
+     * service. Same arrangement as /signals/feed: the app calls us, and the
+     * vendor's x-api-key never leaves this server. Query parameters only trim
+     * what the vendor returns; with none, the vendor's own defaults apply.
+     */
+    app.get('/levels', async (request) => {
+      const q = parse(LevelsQuery, request.query);
+      const key = s.config.LEVELS_API_X_API_KEY;
+      if (!key) throw new AppError(503, 'levels_not_configured', 'The levels feed is not configured on this server.');
+      const target = vendorUrl(LEVELS_API_URL, {
+        symbols: q.symbols,
+        tfs: q.tfs,
+        days: q.days,
+        day: q.day,
+        shape: q.shape,
+        targets: q.targets,
+        offset: q.offset,
+        limit: q.limit,
+      });
+      return proxyJson(s.fetch, target, key, {
+        code: 'levels_unavailable',
+        unreachable: "Couldn't reach the levels service. Try again.",
+        status: 'The levels service is unavailable. Try again.',
+        body: 'The levels service returned an unexpected response.',
+      });
     });
 
     app.get('/analytics/execution', async (request) => s.analytics.execution(principalOf(request).user.id, parse(AnalyticsQuery, request.query)));

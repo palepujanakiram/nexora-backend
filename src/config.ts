@@ -57,6 +57,13 @@ const ConfigSchema = z
     /** The vendor's x-api-key for Nexora's EMA Pivot signals API. Unset turns GET /signals/feed off (503). */
     EPS_API_KEY: optionalText,
 
+    /**
+     * The vendor's x-api-key for the Elliott levels API. Unset turns GET /levels off (503).
+     * The value lives in the GitHub Actions secret LEVELS_API_X_API_KEY and in the Fly secret
+     * of the same name — never in the repository.
+     */
+    LEVELS_API_X_API_KEY: optionalText,
+
     /** `msg91` texts codes; `console` prints them (development only). */
     OTP_PROVIDER: z.enum(['msg91', 'console']).default('console'),
     MSG91_AUTH_KEY: optionalText,

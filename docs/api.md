@@ -170,6 +170,22 @@ Ids: `NSE:EQ:RELIANCE`, `NFO:FUT:NIFTY:2026-10-29`, `BFO:PE:SENSEX:2026-10-29:73
 
 `POST /signals/parse` `{ text: "BUY NIFTY 29 OCT 24500 CALL AT 120-125 SL 100 TGT 150" }` returns the parsed `signal`, its `instrumentId` (null if it isn't in the master), and suggested `order` fields. It places nothing.
 
+`GET /signals/feed?symbols=NIFTY,SENSEX&tfs=15m,30m,1H&history=5` proxies Nexora's EMA Pivot signals. The vendor key stays on the server. `503 eps_not_configured` when `EPS_API_KEY` is unset, `502 eps_unavailable` when the vendor fails.
+
+`GET /levels` proxies Elliott levels for NIFTY and SENSEX (index and option-premium readings). The response is the vendor JSON, unchanged. Omit the query string for the vendor's own defaults — the full levels page. Any of these only trim that payload:
+
+| Query | |
+|---|---|
+| `symbols` | Comma-separated, for example `NIFTY,SENSEX`. |
+| `tfs` | Comma-separated timeframes, for example `15m`. |
+| `days` | How many recent capture days (1–30). |
+| `day` | One capture day, `YYYY-MM-DD`. |
+| `shape` | `flat` (the levels page) or `nested` (the stored tree). |
+| `targets` | `possible` drops targets below zero. |
+| `offset`, `limit` | Pagination. `limit` is 1–2000; the vendor's own page size is 2000. |
+
+`503 levels_not_configured` when `LEVELS_API_X_API_KEY` is unset. `502 levels_unavailable` when the vendor is down or returns something that is not JSON. The web app at `https://nexora-web-jp.fly.dev` calls this route with the user's access token; it never sees the vendor key.
+
 ## Orders
 
 Every write needs an **`Idempotency-Key`** header (8–200 characters, unique per intended action) and answers **`207`** with one result per leg. Sending the same key and body again returns the stored answer with `Idempotent-Replayed: true`, and nothing is sent twice. If a request is refused before anything reaches a broker (validation, `402`, risk), the key is freed and can be retried.
@@ -299,4 +315,5 @@ A bad token closes the socket with code `4401`.
 ## Other
 
 - `GET /health` (public): `{ status, service, version, liveTrading, billing }`
+- `GET /docs` (public): Swagger UI for every endpoint. The OpenAPI document is `GET /docs/json`.
 - `GET /server/ip`: the egress IP brokers see. Register it with every broker.
